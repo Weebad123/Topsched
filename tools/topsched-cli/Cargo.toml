@@ -1,0 +1,16 @@
+[package]
+name = "topsched-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "topsched-cli"
+path = "src/main.rs"
+
+[dependencies]
+topsched-runtime = { path = "../../runtime/topsched-runtime" }
+topsched-sim = { path = "../../simulation/topsched-sim" }
+topsched-viz = { path = "../topsched-viz" }
+topsched-tools = { path = "../topsched-tools" }

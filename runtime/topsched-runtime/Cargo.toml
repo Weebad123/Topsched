@@ -1,0 +1,12 @@
+[package]
+name = "topsched-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+topsched-store = { path = "../topsched-store" }
+topsched-engine = { path = "../topsched-engine" }
+topsched-proto = { path = "../topsched-proto" }
+topsched-api = { path = "../topsched-api" }

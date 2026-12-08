@@ -1,0 +1,11 @@
+[package]
+name = "topsched-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+topsched-model = { path = "../../core/topsched-model" }
+topsched-topology = { path = "../../core/topsched-topology" }
+topsched-simulator = { path = "../topsched-simulator" }

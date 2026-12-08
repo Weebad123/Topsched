@@ -1,0 +1,10 @@
+[package]
+name = "topsched-viz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+topsched-model = { path = "../../core/topsched-model" }
+topsched-index = { path = "../../core/topsched-index" }

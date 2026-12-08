@@ -1,0 +1,9 @@
+[package]
+name = "topsched-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+topsched-viz = { path = "../topsched-viz" }

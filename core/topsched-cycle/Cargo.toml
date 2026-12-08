@@ -1,0 +1,14 @@
+[package]
+name = "topsched-cycle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+topsched-model = { path = "../topsched-model" }
+topsched-topology = { path = "../topsched-topology" }
+topsched-index = { path = "../topsched-index" }
+topsched-admission = { path = "../topsched-admission" }
+topsched-placement = { path = "../topsched-placement" }
+topsched-perfmodel = { path = "../topsched-perfmodel" }

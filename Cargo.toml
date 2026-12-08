@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/topsched-admission",
+    "core/topsched-core",
+    "core/topsched-cycle",
+    "core/topsched-index",
+    "core/topsched-model",
+    "core/topsched-perfmodel",
+    "core/topsched-placement",
+    "core/topsched-topology",
+    "runtime/topsched-api",
+    "runtime/topsched-engine",
+    "runtime/topsched-proto",
+    "runtime/topsched-runtime",
+    "runtime/topsched-store",
+    "simulation/topsched-sim",
+    "simulation/topsched-simulator",
+    "simulation/topsched-testkit",
+    "tools/topsched-bench",
+    "tools/topsched-cli",
+    "tools/topsched-tools",
+    "tools/topsched-viz",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false

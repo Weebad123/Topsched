@@ -1,0 +1,10 @@
+[package]
+name = "topsched-simulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+topsched-core = { path = "../../core/topsched-core" }
+topsched-runtime = { path = "../../runtime/topsched-runtime" }
