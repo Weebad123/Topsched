@@ -1,5 +1,6 @@
 [package]
 name = "topsched-index"
+description = "Incrementally maintained scheduling indexes for topsched: effective health, GPU capacity, rail capacity and link bandwidth."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +9,9 @@ publish.workspace = true
 [dependencies]
 topsched-model = { path = "../topsched-model" }
 topsched-topology = { path = "../topsched-topology" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+proptest = "1.12.0"
+serde_json = "1"

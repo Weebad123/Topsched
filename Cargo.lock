@@ -518,6 +518,10 @@ dependencies = [
 name = "topsched-index"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror",
  "topsched-model",
  "topsched-topology",
 ]
