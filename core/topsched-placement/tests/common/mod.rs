@@ -419,3 +419,146 @@ pub fn reservation(id: &str, for_workload: &str, claims: &[(DomainId, u32)]) -> 
     )
     .unwrap()
 }
+
+// ---------------------------------------------------------------------
+// Mapping, bandwidth, spares and scoring fixtures
+// ---------------------------------------------------------------------
+
+use topsched_model::ids::NicId;
+use topsched_model::reasons::ReasonCode;
+use topsched_placement::rank_map::min_cut;
+use topsched_placement::shape_planner;
+use topsched_placement::{
+    FilterSet, PlacementConfig, PlacementPlan, RankSlot, Selection, SelectionPart,
+};
+use topsched_topology::generators::{hgx_superpod, HgxSuperpodParams};
+
+/// An HGX SuperPOD of `sus` scalable units of `nodes_per_su` nodes.
+///
+/// A node has 8 H100s on 4 PCIe switches. GPU `g` is GPU `g % 8` of node
+/// `g / 8`, and node `n` is in unit `n / nodes_per_su`. NIC `g` is on rail
+/// and plane `g % 8`, on the PCIe switch of GPU `g`; that switch's two
+/// GPUs, `2i` and `2i + 1` of the node, both have its two NICs, and
+/// `choose_nic` gives both the one on the lower plane: NIC `2i`.
+pub fn hgx(sus: u32, nodes_per_su: u32) -> Arc<Topology> {
+    let params = HgxSuperpodParams {
+        num_sus: sus,
+        nodes_per_su,
+        ..HgxSuperpodParams::default()
+    };
+    Arc::new(hgx_superpod::generate(&params).unwrap())
+}
+
+/// The NVLink domains inside `domain`, in ID order.
+pub fn nvlink_domains_in(topology: &Topology, domain: DomainId) -> Vec<DomainId> {
+    let level = topology.domain(domain).unwrap().level();
+    topology
+        .domains_at(TopologyLevel::NvlinkDomain)
+        .iter()
+        .copied()
+        .filter(|&nvlink| topology.ancestor(nvlink, level) == Some(domain))
+        .collect()
+}
+
+/// A health record with a risk score.
+pub fn record_risk(component: ComponentRef, state: HealthState, risk: u16) -> HealthRecord {
+    HealthRecord::new(
+        component,
+        state,
+        RiskScore::new(risk).unwrap(),
+        Vec::new(),
+        Timestamp::from_millis(0),
+    )
+}
+
+pub fn slot(rank: u32, gpu_id: u32, nic: Option<u32>) -> RankSlot {
+    RankSlot {
+        rank,
+        role: "worker".into(),
+        gpu: GpuId::new(gpu_id),
+        nic: nic.map(NicId::new),
+    }
+}
+
+/// A training request with everything compiled for it.
+pub struct Job {
+    pub request: PlacementRequest,
+    pub plan: PlacementPlan,
+    pub filters: FilterSet,
+}
+
+/// The training job `job`, role `worker`, planned and compiled against
+/// `topology` with the default configuration.
+pub fn job(
+    topology: &Topology,
+    shape: ParallelismShape,
+    comm: Option<CommProfile>,
+    constraints: Constraints,
+) -> Job {
+    try_job(topology, shape, comm, constraints).unwrap()
+}
+
+pub fn try_job(
+    topology: &Topology,
+    shape: ParallelismShape,
+    comm: Option<CommProfile>,
+    constraints: Constraints,
+) -> Result<Job, ReasonCode> {
+    let config = PlacementConfig::default();
+    let request = training_request(shape, comm, constraints);
+    let plan = shape_planner::plan(topology, &request, &config)?;
+    let filters = FilterSet::compile(topology, &request, &config).unwrap();
+    Ok(Job {
+        request,
+        plan,
+        filters,
+    })
+}
+
+/// A selection that puts every rank in `child`, filling its NVLink
+/// domains in ID order.
+pub fn whole(topology: &Topology, scope: DomainId, child: DomainId, total: u32) -> Selection {
+    selection_of(topology, scope, vec![(child, (0..total).collect())])
+}
+
+/// A selection from an assignment of ranks to children, as
+/// `min_cut::split` returns it, each child filling its NVLink domains in
+/// ID order.
+pub fn selection_of(
+    topology: &Topology,
+    scope: DomainId,
+    assignment: Vec<(DomainId, Vec<u32>)>,
+) -> Selection {
+    Selection {
+        scope,
+        parts: assignment
+            .into_iter()
+            .map(|(child, ranks)| SelectionPart {
+                child,
+                nvlink_domains: nvlink_domains_in(topology, child),
+                ranks,
+            })
+            .collect(),
+    }
+}
+
+/// Splits `job` across `children` by their capacities and turns the
+/// result into a selection under `scope`.
+pub fn split_selection(
+    topology: &Topology,
+    job: &Job,
+    scope: DomainId,
+    children: &[(DomainId, u32)],
+) -> Result<Selection, ReasonCode> {
+    let assignment = min_cut::split(&job.plan, &job.request.shape, children)?;
+    Ok(selection_of(topology, scope, assignment))
+}
+
+/// A data-parallel profile that moves `bytes` in the Data dimension and
+/// as much again in the Tensor dimension.
+pub fn data_comm(bytes: u64) -> CommProfile {
+    profile(&[
+        (ParallelDim::Tensor, Collective::AllReduce, bytes),
+        (ParallelDim::Data, Collective::AllReduce, bytes),
+    ])
+}

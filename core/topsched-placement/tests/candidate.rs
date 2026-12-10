@@ -13,6 +13,7 @@ use topsched_model::gpu::GpuModel;
 use topsched_model::health::{ComponentRef, HealthState};
 use topsched_model::ids::{AllocationId, Attempt, DomainId, Epoch, GpuId, LinkId, NicId};
 use topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
+use topsched_placement::scoring::weights::ScoreTerm;
 use topsched_placement::{
     Candidate, GangPlacement, Overlay, PlacementError, PlacementOutcome, RankSlot, ScoreBreakdown,
 };
@@ -73,7 +74,7 @@ fn candidate_sorts_ranks_and_derives_partitions() {
     let mut ranks = slots("worker", 0, &[5, 4, 1, 0, 7, 2]);
     ranks.reverse();
     let mut score = ScoreBreakdown::new();
-    score.add("locality", 7);
+    score.add(ScoreTerm::Hops, 7, 100);
     let c = Candidate::new(
         &m.topology,
         "worker",
@@ -120,7 +121,7 @@ fn candidate_score_can_be_replaced() {
     let mut c = candidate(&m, "worker", m.site, slots("worker", 0, &[0]));
     assert_eq!(c.score().total, 0);
     let mut score = ScoreBreakdown::new();
-    score.add("health", 3);
+    score.add(ScoreTerm::HealthRisk, 3, 50);
     c.set_score(score.clone());
     assert_eq!(c.score(), &score);
 }

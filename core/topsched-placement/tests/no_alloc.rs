@@ -189,3 +189,104 @@ fn metering_does_not_allocate() {
     assert_eq!(count, 0);
     assert_eq!(spent, 200_000);
 }
+
+// ---------------------------------------------------------------------
+// Mapping
+// ---------------------------------------------------------------------
+
+use common::{any_h100, data_comm, empty_snapshot, hgx, job, whole, GIB};
+use topsched_model::ids::GpuId;
+use topsched_placement::rank_map::affinity::{choose_nic, local_index, pick_in_nvlink_domain};
+use topsched_placement::rank_map::rail_align::rail_alignment_bp;
+use topsched_placement::{map_ranks, MapScratch};
+
+#[test]
+fn picking_gpus_allocates_nothing_beyond_out() {
+    let m = mini();
+    // Held GPUs, bad health and a risk order, so that the preference
+    // sort runs as well as the plain path.
+    let snapshot = snapshot_with(
+        &m.topology,
+        vec![
+            record(ComponentRef::Gpu(gpu(6)), HealthState::Quarantined),
+            record(ComponentRef::Gpu(gpu(7)), HealthState::Degraded),
+        ],
+        vec![running("other", &gpus([1]), &[])],
+        vec![],
+    );
+    let overlay = Overlay::new(&m.topology);
+    let j = job(&m.topology, shape(1, 1, 1, 1, 1), None, any_h100());
+    // Room for a whole NVLink domain: `out` never has to grow.
+    let mut out: Vec<GpuId> = Vec::with_capacity(16);
+
+    let (count, picked) = allocations_in(|| {
+        let mut picked = 0;
+        for &domain in &m.nvl {
+            for (groups, size, offsets) in [
+                (1, 2, None),
+                (2, 2, None),
+                (1, 3, None),
+                (1, 4, None),
+                (1, 5, None),
+                (1, 2, Some(&[0u8, 1][..])),
+                (1, 2, Some(&[2u8, 3][..])),
+                (1, 2, Some(&[7u8, 9][..])),
+            ] {
+                out.clear();
+                let result = pick_in_nvlink_domain(
+                    &snapshot, &overlay, &j.filters, domain, groups, size, offsets, &mut out,
+                );
+                picked += usize::from(black_box(result).is_ok());
+            }
+        }
+        for g in 0..20 {
+            black_box(choose_nic(&snapshot, &j.filters, gpu(g)));
+            black_box(local_index(&m.topology, gpu(g)));
+        }
+        picked
+    });
+    assert_eq!(count, 0);
+    // The work was real: some picks succeeded and some did not.
+    assert!((8..40).contains(&picked), "{picked}");
+    assert_eq!(out.capacity(), 16);
+}
+
+#[test]
+fn a_warm_mapper_allocates_only_its_slots() {
+    // tp 4 × dp 8 = 32 ranks, rail aligned, on an HGX unit of 4 nodes.
+    let topology = hgx(1, 4);
+    let unit = topology.domains_at(TopologyLevel::Leaf)[0];
+    let snapshot = empty_snapshot(&topology);
+    let overlay = Overlay::new(&topology);
+    let s = shape(4, 1, 8, 1, 1);
+    let j = job(&topology, s, Some(data_comm(GIB)), any_h100());
+    assert!(j.plan.rail_aligned);
+    let selection = whole(&topology, unit, unit, 32);
+    let mut scratch = MapScratch::new();
+    let mut run = || {
+        map_ranks(
+            &snapshot,
+            &overlay,
+            &j.filters,
+            &j.plan,
+            &s,
+            &j.request,
+            &selection,
+            &mut scratch,
+        )
+        .unwrap()
+    };
+
+    // The first call sizes the scratch.
+    let (cold, first) = allocations_in(&mut run);
+    for _ in 0..3 {
+        let (warm, slots) = allocations_in(&mut run);
+        // One vector of slots and one role name per slot.
+        assert_eq!(warm, 1 + 32);
+        assert!(cold > warm);
+        assert_eq!(slots, first);
+    }
+    // Measuring the alignment of the result allocates nothing.
+    let (count, bp) = allocations_in(|| rail_alignment_bp(&topology, &first, &s));
+    assert_eq!((count, bp), (0, 10_000));
+}

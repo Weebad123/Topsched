@@ -14,19 +14,46 @@
 //! | [`shape_planner`] | [`PlacementPlan`]: group sizes, cut order and the levels worth searching. |
 //! | [`filters`] | [`FilterSet`]: a request's hard constraints, compiled once and checked per GPU. |
 //! | [`candidate`] | [`Candidate`], [`GangPlacement`], [`PlacementOutcome`] and the [`Overlay`] of tentative takes. |
+//! | [`rank_map`] | [`Selection`] and [`map_ranks`]: a GPU and a NIC for every rank. |
+//! | [`bandwidth`] | The link bandwidth a mapped role set must reserve. |
+//! | [`spares`] | Choosing hot spares beside the ranks. |
+//! | [`scoring`] | [`score`](scoring::score): how good a mapped candidate is, term by term. |
 //! | [`search`] | The search [`Budget`](search::budget::Budget) and its [`Meter`](search::budget::Meter). |
 //!
-//! The modules [`bandwidth`], [`spares`], [`fast_path`], [`scoring`] and
-//! [`rank_map`], and the search itself, are not yet implemented.
+//! The module [`fast_path`] and the search itself are not yet
+//! implemented.
+//!
+//! # From a request to a candidate
+//!
+//! ```text
+//! plan_workload ─► PlacementRequest ─► shape_planner::plan ─► PlacementPlan
+//!                        │                                        │
+//!                 FilterSet::compile              rank_map::min_cut::split
+//!                        │                                        │
+//!                        └────────► rank_map::map_ranks ◄─── Selection
+//!                                          │
+//!                    ┌─────────────────────┼─────────────────────┐
+//!          bandwidth::reservations   spares::choose        scoring::score
+//!                    └─────────────────────┼─────────────────────┘
+//!                                    Candidate::new
+//! ```
+//!
+//! None of these steps changes the snapshot or the overlay. The caller
+//! takes the GPUs and bandwidth of the candidate it keeps.
 //!
 //! # Errors and outcomes
 //!
 //! A job that cannot be placed is not an error. It is
 //! [`PlacementOutcome::Pending`], with a
 //! [`ReasonTrail`](topsched_model::reasons::ReasonTrail) saying why, and
-//! the functions that can find a job unplaceable return a
-//! [`ReasonCode`](topsched_model::reasons::ReasonCode). [`PlacementError`]
-//! is for requests that are malformed and for bugs in the caller.
+//! the functions that can find a job unplaceable return a [`ReasonCode`]
+//! or a [`Reason`]. [`PlacementError`] is for requests that are malformed
+//! and for bugs in the caller.
+//!
+//! Some functions here can only return a [`Reason`]. When one of them is
+//! handed input that breaks its contract, it says so in a reason whose
+//! detail starts with [`MALFORMED_INPUT`], rather than panicking in the
+//! middle of a scheduling cycle.
 //!
 //! # Foreign IDs
 //!
@@ -42,6 +69,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use topsched_model::error::ModelError;
+use topsched_model::reasons::{Reason, ReasonCode};
 use topsched_model::topology::TopologyLevel;
 
 pub mod request;
@@ -52,10 +80,8 @@ pub mod shape_planner;
 
 pub mod filters;
 
-/// Planning bandwidth reservations. Not yet implemented.
 pub mod bandwidth;
 
-/// Choosing hot spares. Not yet implemented.
 pub mod spares;
 
 /// The fast path for small requests. Not yet implemented.
@@ -76,7 +102,9 @@ pub use crate::candidate::{
     Candidate, GangPlacement, Overlay, PlacementOutcome, RankSlot, ScoreBreakdown,
 };
 pub use crate::filters::FilterSet;
+pub use crate::rank_map::{map_ranks, MapScratch, Selection, SelectionPart};
 pub use crate::request::{plan_workload, GangRequest, PlacementRequest, WorkloadPlan};
+pub use crate::scoring::weights::{ScoreTerm, Weights};
 pub use crate::shape_planner::PlacementPlan;
 
 /// One hundred percent, in basis points.
@@ -160,6 +188,18 @@ impl PlacementConfig {
         }
         Ok(())
     }
+}
+
+/// The detail of every [`Reason`] that reports a bug in the caller rather
+/// than an unplaceable job starts with this.
+pub const MALFORMED_INPUT: &str = "malformed input";
+
+/// The reason a function that can only return a [`Reason`] gives for
+/// input that breaks its contract: `CONSTRAINT_UNSATISFIABLE`, with a
+/// detail that starts with [`MALFORMED_INPUT`] and says what is wrong.
+pub(crate) fn malformed(what: impl AsRef<str>) -> Reason {
+    Reason::new(ReasonCode::ConstraintUnsatisfiable)
+        .with_detail(format!("{MALFORMED_INPUT}: {}", what.as_ref()))
 }
 
 /// A fixed-size set of small integers, one bit each.

@@ -38,6 +38,7 @@ use topsched_model::reasons::ReasonTrail;
 use topsched_model::topology::TopologyLevel;
 use topsched_topology::Topology;
 
+use crate::scoring::weights::ScoreTerm;
 use crate::{Bits, PlacementError};
 
 /// Where one rank is placed.
@@ -65,28 +66,38 @@ impl From<RankSlot> for RankAssignment {
     }
 }
 
-/// A candidate's score, term by term.
+/// A candidate's score, term by term. Lower is better.
+///
+/// `terms` holds each term's own value, before weighting; `total` is the
+/// weighted sum. A term whose weight is zero is not computed and has no
+/// entry. Built by [`score`](crate::scoring::score).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ScoreBreakdown {
-    /// Each term's contribution, by name.
-    pub terms: BTreeMap<String, u64>,
-    /// The sum of the terms, stopping at `u64::MAX`.
+    /// The value of each term that was computed, unweighted.
+    pub terms: BTreeMap<ScoreTerm, u64>,
+    /// The sum over the terms of weight × value, stopping at `u64::MAX`.
     pub total: u64,
 }
 
 impl ScoreBreakdown {
-    /// A score with no terms.
+    /// A score with no terms and a total of zero.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Adds `value` under `term`, on top of anything already there, and to
-    /// the total. Both stop at `u64::MAX`.
-    pub fn add(&mut self, term: impl Into<String>, value: u64) {
-        let entry = self.terms.entry(term.into()).or_insert(0);
+    /// Records `value` for `term`, on top of anything already there, and
+    /// adds `weight × value` to the total. Everything stops at `u64::MAX`.
+    pub fn add(&mut self, term: ScoreTerm, value: u64, weight: u64) {
+        let entry = self.terms.entry(term).or_insert(0);
         *entry = entry.saturating_add(value);
-        self.total = self.total.saturating_add(value);
+        self.total = self.total.saturating_add(weight.saturating_mul(value));
+    }
+
+    /// The value recorded for `term`; zero if it was not computed.
+    #[must_use]
+    pub fn get(&self, term: ScoreTerm) -> u64 {
+        self.terms.get(&term).copied().unwrap_or(0)
     }
 }
 
@@ -657,14 +668,21 @@ mod tests {
     fn score_terms_add_up() {
         let mut score = ScoreBreakdown::new();
         assert_eq!(score, ScoreBreakdown::default());
-        score.add("locality", 40);
-        score.add("health", 2);
-        score.add("locality", 1);
-        assert_eq!(score.terms["locality"], 41);
-        assert_eq!(score.terms["health"], 2);
-        assert_eq!(score.total, 43);
-        score.add("huge", u64::MAX);
+        score.add(ScoreTerm::Hops, 40, 100);
+        score.add(ScoreTerm::HealthRisk, 2, 50);
+        score.add(ScoreTerm::Hops, 1, 100);
+        assert_eq!(score.get(ScoreTerm::Hops), 41);
+        assert_eq!(score.terms[&ScoreTerm::HealthRisk], 2);
+        assert_eq!(score.get(ScoreTerm::Perf), 0);
+        // 41 × 100 + 2 × 50.
+        assert_eq!(score.total, 4_200);
+        // A weight of zero records the value and adds nothing.
+        score.add(ScoreTerm::Spread, 9, 0);
+        assert_eq!((score.get(ScoreTerm::Spread), score.total), (9, 4_200));
+        score.add(ScoreTerm::Perf, u64::MAX, u64::MAX);
         assert_eq!(score.total, u64::MAX);
+        score.add(ScoreTerm::Perf, 1, 1);
+        assert_eq!(score.get(ScoreTerm::Perf), u64::MAX);
     }
 
     #[test]
