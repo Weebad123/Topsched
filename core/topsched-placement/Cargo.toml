@@ -1,5 +1,6 @@
 [package]
 name = "topsched-placement"
+description = "Placement for topsched: turning workloads into placement requests, filtering hardware, planning shapes and describing candidate placements."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,3 +11,8 @@ topsched-model = { path = "../topsched-model" }
 topsched-topology = { path = "../topsched-topology" }
 topsched-index = { path = "../topsched-index" }
 topsched-perfmodel = { path = "../topsched-perfmodel" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

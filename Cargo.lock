@@ -551,6 +551,9 @@ dependencies = [
 name = "topsched-placement"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
  "topsched-index",
  "topsched-model",
  "topsched-perfmodel",
