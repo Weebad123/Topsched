@@ -1,5 +1,6 @@
 [package]
 name = "topsched-perfmodel"
+description = "Communication cost model for topsched: how long a job's collectives take per training step on a given placement."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +9,8 @@ publish.workspace = true
 [dependencies]
 topsched-model = { path = "../topsched-model" }
 topsched-topology = { path = "../topsched-topology" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
