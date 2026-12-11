@@ -453,7 +453,7 @@ impl FilterSet {
 }
 
 /// The domains `selectors` mean in `topology`: sorted, with no duplicates.
-fn resolve(
+pub(crate) fn resolve(
     topology: &Topology,
     selectors: &[DomainSelector],
 ) -> Result<Vec<DomainId>, PlacementError> {

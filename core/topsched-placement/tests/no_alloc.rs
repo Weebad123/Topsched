@@ -19,6 +19,7 @@ use topsched_model::gpu::GpuModel;
 use topsched_model::health::{ComponentRef, HealthState};
 use topsched_model::ids::PlaneId;
 use topsched_model::topology::TopologyLevel;
+use topsched_placement::search::beam::Beam;
 use topsched_placement::search::budget::{Budget, Meter};
 use topsched_placement::{FilterSet, Overlay, PlacementConfig};
 
@@ -289,4 +290,44 @@ fn a_warm_mapper_allocates_only_its_slots() {
     // Measuring the alignment of the result allocates nothing.
     let (count, bp) = allocations_in(|| rail_alignment_bp(&topology, &first, &s));
     assert_eq!((count, bp), (0, 10_000));
+}
+
+#[test]
+fn a_beam_allocates_only_when_it_is_made() {
+    // Room for its width up front: one allocation.
+    let (made, mut beam) = allocations_in(|| Beam::<u32, u32>::new(8));
+    assert_eq!(made, 1);
+    // Pushing far more than it keeps, clearing, draining and pushing
+    // again: none.
+    let (count, kept) = allocations_in(|| {
+        let mut kept = 0u32;
+        for round in 0..4u32 {
+            for i in 0..1_000u32 {
+                let cost = u64::from(i.wrapping_mul(2_654_435_761) % 97);
+                black_box(beam.push(cost, i, i + round));
+                black_box(beam.accepts(cost, &i));
+            }
+            assert!(beam.is_full());
+            black_box(beam.best());
+            black_box(beam.worst_cost());
+            if round % 2 == 0 {
+                beam.clear();
+            } else {
+                kept += beam.drain_sorted().count() as u32;
+            }
+            assert!(beam.is_empty());
+        }
+        kept
+    });
+    assert_eq!(count, 0);
+    assert_eq!(kept, 16);
+    // Taking the items out of a full beam for good: none either.
+    for i in 0..20u32 {
+        beam.push(u64::from(20 - i), i, i);
+    }
+    let (count, best) = allocations_in(|| beam.into_sorted().next());
+    assert_eq!(count, 0);
+    assert_eq!(best, Some(19));
+    // A beam of width zero needs no memory at all.
+    assert_eq!(allocations_in(|| Beam::<u32, u32>::new(0)).0, 0);
 }

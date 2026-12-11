@@ -18,10 +18,8 @@
 //! | [`bandwidth`] | The link bandwidth a mapped role set must reserve. |
 //! | [`spares`] | Choosing hot spares beside the ranks. |
 //! | [`scoring`] | [`score`](scoring::score): how good a mapped candidate is, term by term. |
-//! | [`search`] | The search [`Budget`](search::budget::Budget) and its [`Meter`](search::budget::Meter). |
-//!
-//! The module [`fast_path`] and the search itself are not yet
-//! implemented.
+//! | [`search`] | [`Placer`]: the search for a whole gang, its [`Budget`] and its [`Meter`](search::budget::Meter). |
+//! | [`fast_path`] | [`ReplicaPlacer`]: inference replicas, one NVLink domain each. |
 //!
 //! # From a request to a candidate
 //!
@@ -40,6 +38,11 @@
 //!
 //! None of these steps changes the snapshot or the overlay. The caller
 //! takes the GPUs and bandwidth of the candidate it keeps.
+//!
+//! [`search::descent::search_role`] runs these steps for one role set,
+//! choosing the selections itself; [`Placer::place_gang`] runs it for
+//! every role set of a gang, and [`ReplicaPlacer::place_replicas`] places
+//! the replicas of an inference workload without a search.
 //!
 //! # Errors and outcomes
 //!
@@ -84,7 +87,6 @@ pub mod bandwidth;
 
 pub mod spares;
 
-/// The fast path for small requests. Not yet implemented.
 pub mod fast_path;
 
 pub mod search;
@@ -101,10 +103,15 @@ pub use topsched_topology;
 pub use crate::candidate::{
     Candidate, GangPlacement, Overlay, PlacementOutcome, RankSlot, ScoreBreakdown,
 };
+pub use crate::fast_path::{ReplicaPlacer, Slot, SlotTable};
 pub use crate::filters::FilterSet;
 pub use crate::rank_map::{map_ranks, MapScratch, Selection, SelectionPart};
 pub use crate::request::{plan_workload, GangRequest, PlacementRequest, WorkloadPlan};
 pub use crate::scoring::weights::{ScoreTerm, Weights};
+pub use crate::search::beam::Beam;
+pub use crate::search::budget::Budget;
+pub use crate::search::descent::search_role;
+pub use crate::search::Placer;
 pub use crate::shape_planner::PlacementPlan;
 
 /// One hundred percent, in basis points.
