@@ -1,5 +1,6 @@
 [package]
 name = "topsched-admission"
+description = "Admission for topsched: queues, quotas, cohorts, fair share, aging and the order in which waiting workloads try placement."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,3 +8,8 @@ publish.workspace = true
 
 [dependencies]
 topsched-model = { path = "../topsched-model" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"
