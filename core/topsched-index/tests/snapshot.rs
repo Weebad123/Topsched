@@ -1250,3 +1250,105 @@ fn delta_errors_name_the_problem() {
         inner.to_string()
     );
 }
+
+#[test]
+fn applying_in_place_gives_the_snapshot_apply_gives() {
+    let topology = Arc::new(nvl72_racks());
+    let racks = topology.domains_at(TopologyLevel::NvlinkDomain).to_vec();
+    let start = ClusterSnapshot::empty(topology.clone(), Arc::default(), rev(0)).unwrap();
+    let on = |rack: usize, from: usize, to: usize| topology.gpus_in(racks[rack])[from..to].to_vec();
+    let batches = vec![
+        batch(
+            1,
+            vec![
+                Delta::AddAllocation(allocation("a", &on(0, 0, 8), &on(0, 8, 9), &[], Committed)),
+                Delta::AddAllocation(allocation("b", &on(1, 0, 16), &[], &[], Running)),
+                Delta::AddReservation(reservation(
+                    "r",
+                    "w",
+                    &[(racks[2], 40)],
+                    ReservationState::Active,
+                )),
+            ],
+        ),
+        batch(
+            2,
+            vec![
+                set_state("a", FabricReady),
+                set_state("b", Releasing),
+                Delta::Health(record(
+                    ComponentRef::Gpu(on(3, 0, 1)[0]),
+                    HealthState::Quarantined,
+                    0,
+                )),
+            ],
+        ),
+        batch(
+            5,
+            vec![
+                set_state("b", Released),
+                Delta::RemoveAllocation(alloc("b")),
+                Delta::SetReservationState {
+                    id: reservation_id("r"),
+                    state: ReservationState::Cancelled,
+                },
+                Delta::RemoveReservation(reservation_id("r")),
+            ],
+        ),
+        // A batch without deltas still moves the revision.
+        batch(6, vec![]),
+    ];
+    let mut copied = start.clone();
+    let mut in_place = start.clone();
+    for batch in &batches {
+        copied = copied.apply(batch).unwrap();
+        in_place.apply_in_place(batch).unwrap();
+        assert_eq!(in_place.revision(), copied.revision());
+        assert_eq!(in_place.allocations(), copied.allocations());
+        assert_eq!(in_place.reservations(), copied.reservations());
+        assert_eq!(
+            occupancy_by_allocation(&in_place),
+            occupancy_by_allocation(&copied)
+        );
+        for &rack in &racks {
+            assert_eq!(in_place.free(rack, &Gb200), copied.free(rack, &Gb200));
+        }
+        assert_consistent(&in_place);
+    }
+    // The snapshot it was cloned from is untouched: clones share
+    // nothing that changes.
+    assert_eq!(start.revision(), rev(0));
+    assert!(start.allocations().is_empty());
+    assert_consistent(&start);
+}
+
+#[test]
+fn applying_in_place_refuses_what_apply_refuses() {
+    let topology = Arc::new(nvl72_racks());
+    let rack = topology.domains_at(TopologyLevel::NvlinkDomain)[0];
+    let gpus = topology.gpus_in(rack)[..4].to_vec();
+    let mut snapshot = ClusterSnapshot::empty(topology.clone(), Arc::default(), rev(3)).unwrap();
+    // A revision that is not above the snapshot's: nothing is touched.
+    for stale in [0, 3] {
+        let add = Delta::AddAllocation(allocation("a", &gpus, &[], &[], Running));
+        let error = snapshot
+            .apply_in_place(&batch(stale, vec![add]))
+            .unwrap_err();
+        assert!(
+            matches!(error, DeltaError::StaleRevision { .. }),
+            "{error:?}"
+        );
+        assert_eq!(snapshot.revision(), rev(3));
+        assert!(snapshot.allocations().is_empty());
+        assert_consistent(&snapshot);
+    }
+    // A delta that is refused is reported as `apply` reports it.
+    let bad = batch(4, vec![set_state("nobody", Running)]);
+    let expected = snapshot.apply(&bad).unwrap_err();
+    let mut scratch = snapshot.clone();
+    assert_eq!(scratch.apply_in_place(&bad).unwrap_err(), expected);
+    // The copy it was tried on is to be thrown away; the original is
+    // as it was.
+    assert_eq!(snapshot.revision(), rev(3));
+    assert_consistent(&snapshot);
+}

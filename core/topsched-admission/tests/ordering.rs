@@ -249,6 +249,48 @@ fn equal_standing_falls_back_to_the_policy_key_then_the_id() {
 }
 
 #[test]
+fn a_tie_rank_decides_between_equals_before_the_id_does() {
+    let mut world = World::new(vec![open("a", 1), open("b", 1)]);
+    world.config.aging_cap = 0;
+    world.add("x2", "a", 200);
+    world.add("x1", "b", 200);
+    world.add("y", "b", 100);
+    world.add("z", "a", 300);
+    world.submit(entry("top", "a", ("high", 1_000), 1, 900));
+    let ranked = |rank: &dyn Fn(&str) -> u64| {
+        let mut order = OrderedQueues::build_ranked(
+            &world.state,
+            &priorities(),
+            &world.queues,
+            &world.ledger,
+            &world.history,
+            &world.capacity,
+            &world.config,
+            at(0),
+            &|id| rank(id.as_str()),
+        )
+        .unwrap();
+        drain(&mut order)
+    };
+    // Equal ranks: the order `build` gives.
+    assert_eq!(ranked(&|_| 0), drain(&mut world.order(0)));
+    assert_eq!(ranked(&|_| 7), ["top", "y", "x1", "x2", "z"]);
+    // x1 and x2 are equal in everything else: the rank decides.
+    let favour_x2 = |id: &str| u64::from(id != "x2");
+    assert_eq!(ranked(&favour_x2), ["top", "y", "x2", "x1", "z"]);
+    // The rank decides only between equals: priority and the policy
+    // key still come first.
+    let backwards = |id: &str| match id {
+        "top" => 9,
+        "y" => 8,
+        "x1" => 7,
+        "x2" => 6,
+        _ => 0,
+    };
+    assert_eq!(ranked(&backwards), ["top", "y", "x2", "x1", "z"]);
+}
+
+#[test]
 fn entries_whose_checks_have_not_passed_are_held_back() {
     let mut world = World::new(vec![open("a", 1), open("b", 1)]);
     world.add("free", "a", 0);

@@ -171,6 +171,40 @@ impl ClusterSnapshot {
         Ok(next)
     }
 
+    /// Applies `batch` to this snapshot itself, taking it to the batch's
+    /// revision.
+    ///
+    /// [`apply`](Self::apply) keeps the snapshot it is called on, so
+    /// every part the batch writes to has to be copied first. This
+    /// writes in place: a part that no other snapshot shares is not
+    /// copied at all. A caller that derives one working snapshot through
+    /// many small batches, such as a scheduling cycle, pays for the
+    /// copies once and not once per batch.
+    ///
+    /// The price is the guarantee: where `apply` either gives a new
+    /// snapshot or changes nothing, a batch that is refused here may
+    /// have been applied in part.
+    ///
+    /// # Errors
+    ///
+    /// As [`apply`](Self::apply). After an error the snapshot may hold
+    /// some of the batch's changes, though not its revision: it must not
+    /// be used any further. Keep a clone, which costs nine pointers, if
+    /// the snapshot from before the batch is still needed.
+    pub fn apply_in_place(&mut self, batch: &DeltaBatch) -> Result<(), DeltaError> {
+        if batch.revision <= self.revision {
+            return Err(DeltaError::StaleRevision {
+                have: self.revision,
+                got: batch.revision,
+            });
+        }
+        for delta in &batch.deltas {
+            delta::apply(self, delta)?;
+        }
+        self.revision = batch.revision;
+        Ok(())
+    }
+
     /// The revision this snapshot describes.
     #[must_use]
     pub fn revision(&self) -> Revision {

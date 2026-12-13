@@ -39,10 +39,10 @@ use topsched_model::topology::{LinkKind, TopologyLevel};
 use topsched_model::workload::{Workload, WorkloadKind};
 use topsched_placement::Weights;
 
-/// The fingerprint of the default policy: FNV-1a over the 257 bytes of
+/// The fingerprint of the default policy: FNV-1a over the 261 bytes of
 /// its encoding, worked out outside this crate from the rules in the
 /// documentation of `topsched_cycle::policy`.
-const DEFAULT_FINGERPRINT: u64 = 0xE241_E895_55D9_CE77;
+const DEFAULT_FINGERPRINT: u64 = 0x614C_9A47_ADC3_DBD6;
 
 fn fingerprint(config: &PolicyConfig) -> u64 {
     PolicySet::builtin(config.clone()).fingerprint()
@@ -61,7 +61,7 @@ type Edit = (&'static str, fn(&mut PolicyConfig));
 
 /// An edit for every field there is, nested ones included, each to a
 /// value that is valid and not the default.
-const EDITS: [Edit; 33] = [
+const EDITS: [Edit; 34] = [
     ("name", |c| c.name = "other".into()),
     ("version", |c| c.version = 2),
     ("admission.half_life", |c| c.admission.half_life = ms(HOUR)),
@@ -123,6 +123,7 @@ const EDITS: [Edit; 33] = [
     }),
     ("preemption_enabled", |c| c.preemption_enabled = false),
     ("reservations_enabled", |c| c.reservations_enabled = false),
+    ("reservation_min_gpus", |c| c.reservation_min_gpus = 9),
     ("backfill_enabled", |c| c.backfill_enabled = false),
     ("inference_first", |c| c.inference_first = false),
     ("tie_shuffle", |c| c.tie_shuffle = true),
@@ -178,7 +179,7 @@ fn there_is_an_edit_for_every_field_of_the_configuration() {
     let mut edited: Vec<String> = EDITS.iter().map(|(path, _)| (*path).to_owned()).collect();
     edited.sort();
     assert_eq!(edited, leaf_paths(&PolicyConfig::default()));
-    assert_eq!(edited.len(), 33);
+    assert_eq!(edited.len(), 34);
 }
 
 #[test]
@@ -498,7 +499,7 @@ fn the_default_fingerprint_is_the_documented_encoding() {
     // version. It was computed outside the crate, byte by byte, from
     // the encoding the module documents, so it also checks the
     // documentation against the code.
-    assert_eq!(FINGERPRINT_ENCODING_VERSION, 1);
+    assert_eq!(FINGERPRINT_ENCODING_VERSION, 2);
     assert_eq!(
         base(),
         DEFAULT_FINGERPRINT,
@@ -538,7 +539,7 @@ fn busy_policy(reverse: bool) -> PolicyConfig {
 
 /// The fingerprint of [`busy_policy`], worked out outside the crate
 /// like the default's: every field, every map and every tag takes part.
-const BUSY_FINGERPRINT: u64 = 0x8F8C_DAD0_0AD4_A8C1;
+const BUSY_FINGERPRINT: u64 = 0xBF60_9702_3122_AA7B;
 
 #[test]
 fn the_fingerprint_is_the_same_however_often_and_wherever_it_is_computed() {

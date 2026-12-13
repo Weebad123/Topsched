@@ -126,7 +126,7 @@
 use topsched_index::{fragmentation, ClusterSnapshot};
 use topsched_model::constraints::{IsolationLevel, PlacementBias};
 use topsched_model::gpu::GpuModel;
-use topsched_model::ids::{DomainId, GpuId};
+use topsched_model::ids::{DomainId, GpuId, ReservationId};
 use topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
 use topsched_model::topology::TopologyLevel;
 use topsched_perfmodel::estimate::Estimator;
@@ -253,8 +253,11 @@ pub struct DescentScratch {
     evaluated: Vec<Selection>,
     /// Domains with reservations that a candidate touches.
     claimed: Vec<DomainId>,
-    /// The claims of the workload's own reservations.
+    /// The claims of the workload's own reservations, and of those in
+    /// `ignored`.
     own: Vec<(DomainId, u32)>,
+    /// Reservations whose claims do not count against the request.
+    ignored: Vec<ReservationId>,
 }
 
 impl Default for DescentScratch {
@@ -280,7 +283,16 @@ impl DescentScratch {
             evaluated: Vec::new(),
             claimed: Vec::new(),
             own: Vec::new(),
+            ignored: Vec::new(),
         }
+    }
+
+    /// Sets the reservations whose claims searches with this scratch
+    /// disregard: see
+    /// [`Placer::set_ignored_reservations`](crate::search::Placer::set_ignored_reservations).
+    pub fn set_ignored_reservations(&mut self, reservations: &[ReservationId]) {
+        self.ignored.clear();
+        self.ignored.extend_from_slice(reservations);
     }
 
     /// Readies the buffers for a search on `topology` under `budget`.
@@ -905,7 +917,12 @@ pub fn search_role(
 
     scratch.begin(topology, plan, budget);
     acceptable_models(topology, overlay, request, &mut scratch.models);
-    own_claims(snapshot, &request.workload, &mut scratch.own);
+    own_claims(
+        snapshot,
+        &request.workload,
+        &scratch.ignored,
+        &mut scratch.own,
+    );
     let DescentScratch {
         map,
         scopes,
@@ -919,6 +936,7 @@ pub fn search_role(
         evaluated,
         claimed,
         own,
+        ignored: _,
     } = scratch;
     let spread = request.preferences.bias == PlacementBias::Spread;
     let mut walk = Walk {

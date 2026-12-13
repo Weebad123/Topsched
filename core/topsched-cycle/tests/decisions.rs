@@ -30,9 +30,9 @@ use topsched_admission::{
     AdmissionError, CheckState, PendingEntry, QueueState, QuotaLedger, RunningEntry, UsageHistory,
 };
 use topsched_cycle::decisions::{
-    apply_queue_ops, CommitUnit, CycleMetrics, CycleOutput, DecisionKind, DecisionRecord, Notice,
-    QueueOp,
+    apply_queue_ops, CommitUnit, CycleMetrics, CycleOutput, DecisionKind, Notice, QueueOp,
 };
+use topsched_cycle::explain::DecisionRecord;
 use topsched_cycle::inputs::CarryState;
 use topsched_cycle::CycleError;
 use topsched_index::{ClusterSnapshot, Delta, DeltaError, IndexError};
@@ -1173,14 +1173,19 @@ fn metrics_count_work_by_phase() {
 
 #[test]
 fn an_output_holds_units_and_records_that_fit_together() {
+    const FINGERPRINT: u64 = 0x614C_9A47_ADC3_DBD6;
     let (parts, _) = Cluster::base();
-    let record = |seq, workload: &str, kind| DecisionRecord {
-        seq,
+    let record = |workload: &str, kind, reasons: Vec<Reason>| DecisionRecord {
+        cycle: 7,
+        revision: Revision::new(41),
+        policy_fingerprint: FINGERPRINT,
         workload: Some(wid(workload)),
         kind,
-        at: at(NOW),
-        summary: format!("{workload}: {kind}"),
-        trail: ReasonTrail::new(),
+        admission: Some("admitted".into()),
+        scope: None,
+        score: None,
+        top_reasons: reasons,
+        notes: vec![format!("{workload}: {kind}")],
     };
     let pending = CommitUnit {
         seq: 1,
@@ -1197,22 +1202,26 @@ fn an_output_holds_units_and_records_that_fit_together() {
         revision_base: Revision::new(41),
         units: vec![place_p1(&parts, &[24, 25]), pending],
         records: vec![
-            record(0, "p-1", DecisionKind::Placed),
-            record(1, "p-2", DecisionKind::Pending),
+            record("p-1", DecisionKind::Placed, Vec::new()),
+            record(
+                "p-2",
+                DecisionKind::Pending,
+                vec![Reason::new(ReasonCode::InsufficientCapacity)],
+            ),
         ],
         carry: CarryState {
             cycle_counter: 8,
             ..parts.carry.clone()
         },
         metrics: CycleMetrics::default(),
-        policy_fingerprint: 0xE241_E895_55D9_CE77,
+        policy_fingerprint: FINGERPRINT,
     };
     assert_eq!(output.validate(), Ok(()));
     // It serializes, fingerprint and all, and its units and records
     // read back.
     let json = serde_json::to_value(&output).unwrap();
     assert_eq!(json["revision_base"], 41);
-    assert_eq!(json["policy_fingerprint"], 0xE241_E895_55D9_CE77u64);
+    assert_eq!(json["policy_fingerprint"], FINGERPRINT);
     assert_eq!(json["carry"]["cycle_counter"], 8);
     let units: Vec<CommitUnit> = serde_json::from_value(json["units"].clone()).unwrap();
     assert_eq!(units, output.units);
@@ -1233,21 +1242,32 @@ fn an_output_holds_units_and_records_that_fit_together() {
     refused(|o| o.units[1].seq = 5, "position 1 has number 5");
     refused(|o| o.units.swap(0, 1), "position 0 has number 1");
     refused(|o| drop(o.units.remove(0)), "position 0 has number 1");
-    // A record for a unit that is not there, or of another kind.
-    refused(
-        |o| o.records[1].seq = 2,
-        "explains unit 2, and there are 2 units",
-    );
+    // Not one record per unit.
+    refused(|o| drop(o.records.pop()), "1 records for 2 units");
+    refused(|o| o.records.clear(), "0 records for 2 units");
+    // A record of another kind or workload than its unit.
     refused(
         |o| o.records[0].kind = DecisionKind::Rejected,
         "record of unit 0",
     );
     refused(|o| o.records[0].workload = None, "record of unit 0");
-    // No units and no records is an output too; so is a unit nobody
-    // explained.
+    // A record made under another policy, or for another revision.
+    refused(
+        |o| o.records[1].policy_fingerprint += 1,
+        "record of unit 1 is of another policy or revision",
+    );
+    refused(
+        |o| o.records[0].revision = Revision::new(40),
+        "record of unit 0 is of another policy or revision",
+    );
+    // A workload left waiting without a reason.
+    refused(
+        |o| o.records[1].top_reasons.clear(),
+        "the pending record of workload p-2 carries no reason",
+    );
+    // No units and no records is an output too.
     let mut quiet = output.clone();
-    quiet.records.clear();
-    assert_eq!(quiet.validate(), Ok(()));
     quiet.units.clear();
+    quiet.records.clear();
     assert_eq!(quiet.validate(), Ok(()));
 }

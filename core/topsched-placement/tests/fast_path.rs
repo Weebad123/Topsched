@@ -604,6 +604,44 @@ fn capacity_reserved_for_others_is_left_alone() {
 }
 
 #[test]
+fn reserved_capacity_the_placer_is_told_to_disregard_is_open() {
+    let topology = hgx(3, 2);
+    let unit = units(&topology);
+    let snapshot = snapshot_with(
+        &topology,
+        vec![],
+        vec![],
+        vec![
+            reservation("hold-0", "someone", &[(unit[0], 16)]),
+            reservation("hold-1", "someone-else", &[(unit[1], 16)]),
+        ],
+    );
+    let request = replica(4, any_h100());
+    let mut placer = placer(&topology);
+    // Only unit 2 is open: four replicas.
+    let outcomes = placer.place_replicas(&snapshot, &request, 12, &[]);
+    assert_eq!(outcomes.iter().filter(|o| o.is_placed()).count(), 4);
+    // Disregarding one reservation opens its unit.
+    placer.set_ignored_reservations(&["hold-1".parse().unwrap()]);
+    let outcomes = placer.place_replicas(&snapshot, &request, 12, &[]);
+    assert_eq!(outcomes.iter().filter(|o| o.is_placed()).count(), 8);
+    assert!(firsts(&outcomes).iter().flatten().all(|&first| first >= 16));
+    // Disregarding both opens the cluster.
+    placer.set_ignored_reservations(&["hold-0".parse().unwrap(), "hold-1".parse().unwrap()]);
+    let outcomes = placer.place_replicas(&snapshot, &request, 12, &[]);
+    assert!(outcomes.iter().all(PlacementOutcome::is_placed));
+    // An empty list disregards none again.
+    placer.set_ignored_reservations(&[]);
+    let outcomes = placer.place_replicas(&snapshot, &request, 12, &[]);
+    assert_eq!(outcomes.iter().filter(|o| o.is_placed()).count(), 4);
+    // The weights can be changed between calls as well.
+    let mut weights = Weights::default();
+    weights.spread = weights.spread.saturating_add(3);
+    placer.set_weights(weights);
+    assert_eq!(placer.weights(), &weights);
+}
+
+#[test]
 fn an_exclusive_replica_has_its_nvlink_domain_to_itself() {
     let topology = hgx(3, 2);
     let snapshot = empty_snapshot(&topology);

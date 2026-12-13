@@ -216,6 +216,17 @@ pub struct CarryState {
     /// Per allocation that has ended and is still in the snapshot:
     /// since when.
     pub terminal_since: BTreeMap<AllocationId, Timestamp>,
+    /// Running workloads the scheduler will stop, and when, if they
+    /// have not ended by themselves: workloads on capacity that is
+    /// reserved for another from then on, and workloads that were asked
+    /// to checkpoint so that they can be placed afresh.
+    #[serde(default)]
+    pub stop_deadlines: BTreeMap<WorkloadId, Timestamp>,
+    /// Running workloads that go back to waiting, instead of being
+    /// finished, when their allocation is released: those the scheduler
+    /// asked to stop.
+    #[serde(default)]
+    pub requeue_on_release: BTreeSet<WorkloadId>,
     /// How many cycles have run.
     pub cycle_counter: u64,
 }

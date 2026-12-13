@@ -47,6 +47,7 @@ use topsched_model::ids::{
 };
 use topsched_model::reasons::{Reason, ReasonTrail};
 
+use crate::explain::DecisionRecord;
 use crate::inputs::CarryState;
 use crate::CycleError;
 
@@ -506,23 +507,6 @@ impl CommitUnit {
     }
 }
 
-/// Why a decision came out as it did, for whoever asks later.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DecisionRecord {
-    /// The number of the [`CommitUnit`] the record explains.
-    pub seq: u32,
-    /// The workload the decision is about, if it is about one.
-    pub workload: Option<WorkloadId>,
-    /// What kind of decision it is.
-    pub kind: DecisionKind,
-    /// The time of the cycle that made it.
-    pub at: Timestamp,
-    /// The decision in a sentence.
-    pub summary: String,
-    /// The obstacles met on the way to it. Empty if there were none.
-    pub trail: ReasonTrail,
-}
-
 /// What a cycle counted while it ran. Every counter stops at
 /// `u64::MAX`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -580,7 +564,8 @@ pub struct CycleOutput {
     pub revision_base: Revision,
     /// The decisions, in the order they were made and must commit.
     pub units: Vec<CommitUnit>,
-    /// Why each decision came out as it did.
+    /// Why each decision came out as it did: one record per unit, in
+    /// the same order.
     pub records: Vec<DecisionRecord>,
     /// What is left for the next cycle.
     pub carry: CarryState,
@@ -592,37 +577,52 @@ pub struct CycleOutput {
 }
 
 impl CycleOutput {
-    /// Checks the output's own shape: the units are numbered from zero
-    /// without gaps, in order, and every record explains a unit there
-    /// is, of the same kind and workload.
+    /// Checks the output's own shape:
+    ///
+    /// * the units are numbered from zero without gaps, in order;
+    /// * there is one record per unit, in the same order, of the same
+    ///   kind and about the same workload, made under the output's
+    ///   policy and for the output's revision;
+    /// * every record passes [`DecisionRecord::validate`]: a Pending,
+    ///   Rejected or Reserved decision carries a reason.
     ///
     /// # Errors
     ///
     /// Returns [`CycleError::InconsistentInputs`] naming the first unit
     /// or record that is out of line.
     pub fn validate(&self) -> Result<(), CycleError> {
+        let out_of_line = |what: String| Err(CycleError::InconsistentInputs(what));
         for (position, unit) in self.units.iter().enumerate() {
             if u32::try_from(position) != Ok(unit.seq) {
-                return Err(CycleError::InconsistentInputs(format!(
+                return out_of_line(format!(
                     "the unit at position {position} has number {}",
                     unit.seq
-                )));
+                ));
             }
         }
-        for record in &self.records {
-            let Some(unit) = self.units.get(record.seq as usize) else {
-                return Err(CycleError::InconsistentInputs(format!(
-                    "a record explains unit {}, and there are {} units",
-                    record.seq,
-                    self.units.len()
-                )));
-            };
+        if self.records.len() != self.units.len() {
+            return out_of_line(format!(
+                "there are {} records for {} units",
+                self.records.len(),
+                self.units.len()
+            ));
+        }
+        for (unit, record) in self.units.iter().zip(&self.records) {
             if (unit.kind, &unit.workload) != (record.kind, &record.workload) {
-                return Err(CycleError::InconsistentInputs(format!(
+                return out_of_line(format!(
                     "the record of unit {} is of another kind or workload than the unit",
-                    record.seq
-                )));
+                    unit.seq
+                ));
             }
+            if record.policy_fingerprint != self.policy_fingerprint
+                || record.revision != self.revision_base
+            {
+                return out_of_line(format!(
+                    "the record of unit {} is of another policy or revision than the output",
+                    unit.seq
+                ));
+            }
+            record.validate()?;
         }
         Ok(())
     }

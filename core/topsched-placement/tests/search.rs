@@ -603,6 +603,64 @@ fn a_reservation_for_someone_else_is_left_alone() {
 }
 
 #[test]
+fn a_reservation_the_placer_is_told_to_disregard_holds_nothing() {
+    let topology = hgx(2, 4);
+    let unit = units(&topology);
+    // 30 of unit 0's GPUs are promised to one workload and all of unit
+    // 1's to another.
+    let snapshot = snapshot_with(
+        &topology,
+        vec![],
+        vec![],
+        vec![
+            reservation("hold-0", "someone", &[(unit[0], 30)]),
+            reservation("hold-1", "someone-else", &[(unit[1], 32)]),
+        ],
+    );
+    let gang = single(shape(8, 1, 1, 1, 1), None, any_h100());
+    let mut placer = placer(&topology);
+    assert!(!placer.place_gang(&snapshot, &gang).is_placed());
+
+    // Disregarding the first, unit 0 is open; the second still holds.
+    placer.set_ignored_reservations(&["hold-0".parse().unwrap()]);
+    let outcome = placer.place_gang(&snapshot, &gang);
+    assert_eq!(rank_gpus(placed(&outcome)[0]), (0..8).collect::<Vec<_>>());
+    let five_nodes = single(shape(8, 1, 5, 1, 1), None, any_h100());
+    assert!(!placer.place_gang(&snapshot, &five_nodes).is_placed());
+    // Disregarding both, the cluster is.
+    placer.set_ignored_reservations(&["hold-0".parse().unwrap(), "hold-1".parse().unwrap()]);
+    assert!(placer.place_gang(&snapshot, &five_nodes).is_placed());
+    // A reservation nobody has is nothing to disregard.
+    placer.set_ignored_reservations(&["nobody".parse().unwrap()]);
+    assert!(!placer.place_gang(&snapshot, &gang).is_placed());
+    // And an empty list disregards none again.
+    placer.set_ignored_reservations(&["hold-0".parse().unwrap()]);
+    placer.set_ignored_reservations(&[]);
+    assert!(!placer.place_gang(&snapshot, &gang).is_placed());
+    // Nothing of it is in the snapshot: the reservations are as they were.
+    assert_eq!(snapshot.reservations().len(), 2);
+}
+
+#[test]
+fn the_weights_of_a_placer_can_be_changed_between_placements() {
+    let topology = hgx(2, 4);
+    let snapshot = empty_snapshot(&topology);
+    let gang = single(shape(8, 1, 2, 1, 1), None, any_h100());
+    let mut placer = placer(&topology);
+    let before = placer.place_gang(&snapshot, &gang);
+    let mut weights = Weights::default();
+    weights.hops = weights.hops.saturating_add(5);
+    placer.set_weights(weights);
+    assert_eq!(placer.weights(), &weights);
+    // The same placement, scored with the new weights.
+    let after = placer.place_gang(&snapshot, &gang);
+    assert_eq!(rank_gpus(placed(&after)[0]), rank_gpus(placed(&before)[0]));
+    // Set back, the score is what it was.
+    placer.set_weights(Weights::default());
+    assert_eq!(placer.place_gang(&snapshot, &gang), before);
+}
+
+#[test]
 fn a_rail_aligned_job_needs_room_on_every_rail() {
     // tp 4 × dp 4 with data traffic is rail aligned. On each node GPUs 6
     // and 7 are in use: the two GPUs with a NIC on rail 6 or rail 7. So

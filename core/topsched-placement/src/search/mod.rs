@@ -30,8 +30,7 @@ use std::sync::Arc;
 use topsched_index::ClusterSnapshot;
 use topsched_model::constraints::GpuSelector;
 use topsched_model::gpu::GpuModel;
-use topsched_model::ids::DomainId;
-use topsched_model::ids::WorkloadId;
+use topsched_model::ids::{DomainId, ReservationId, WorkloadId};
 use topsched_model::reasons::{Reason, ReasonTrail};
 use topsched_model::reservation::ReservationState;
 use topsched_model::topology::TopologyLevel;
@@ -92,11 +91,14 @@ pub(crate) fn acceptable_models(
     }
 }
 
-/// Collects into `out` the claims of the Active reservations of
-/// `workload`: capacity that is held for it, not against it.
+/// Collects into `out` the claims that do not count against `workload`:
+/// those of its own Active reservations, which hold capacity for it,
+/// and those of the Active reservations in `ignored`, which it was told
+/// to disregard.
 pub(crate) fn own_claims(
     snapshot: &ClusterSnapshot,
     workload: &WorkloadId,
+    ignored: &[ReservationId],
     out: &mut Vec<(DomainId, u32)>,
 ) {
     out.clear();
@@ -104,7 +106,8 @@ pub(crate) fn own_claims(
         snapshot
             .reservations()
             .values()
-            .filter(|held| held.state() == ReservationState::Active && held.workload() == workload)
+            .filter(|held| held.state() == ReservationState::Active)
+            .filter(|held| held.workload() == workload || ignored.contains(held.id()))
             .flat_map(|held| held.claims())
             .map(|claim| (claim.domain(), claim.gpus())),
     );
@@ -317,6 +320,23 @@ impl Placer {
     #[must_use]
     pub fn perf_context(&self) -> &PerfContext {
         &self.ctx
+    }
+
+    /// Sets the weights candidates are scored with from now on, before
+    /// a request's bias is applied.
+    pub fn set_weights(&mut self, weights: Weights) {
+        self.weights = weights;
+    }
+
+    /// Sets the reservations that placements disregard from now on:
+    /// capacity they hold for other workloads may be taken. The
+    /// reservations of the workload being placed never count against
+    /// it, listed or not. An empty list, the default, disregards none.
+    ///
+    /// This is how a workload is let onto reserved capacity that it
+    /// will have left in time: backfill.
+    pub fn set_ignored_reservations(&mut self, reservations: &[ReservationId]) {
+        self.scratch.set_ignored_reservations(reservations);
     }
 
     /// The expansions the last [`place_gang`](Self::place_gang) or

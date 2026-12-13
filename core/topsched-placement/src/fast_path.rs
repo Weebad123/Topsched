@@ -62,7 +62,7 @@ use std::sync::Arc;
 use topsched_index::ClusterSnapshot;
 use topsched_model::constraints::{DomainSelector, IsolationLevel};
 use topsched_model::gpu::GpuModel;
-use topsched_model::ids::{DomainId, GpuId};
+use topsched_model::ids::{DomainId, GpuId, ReservationId};
 use topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
 use topsched_model::shape::ParallelDim;
 use topsched_model::topology::TopologyLevel;
@@ -313,8 +313,11 @@ pub struct ReplicaPlacer {
     gpus: Vec<GpuId>,
     models: Vec<(GpuModel, u8)>,
     touched: Vec<DomainId>,
-    /// The claims of the workload's own reservations.
+    /// The claims of the workload's own reservations, and of those in
+    /// `ignored`.
     own: Vec<(DomainId, u32)>,
+    /// Reservations whose claims do not count against the request.
+    ignored: Vec<ReservationId>,
 }
 
 impl ReplicaPlacer {
@@ -347,6 +350,7 @@ impl ReplicaPlacer {
             models: Vec::new(),
             touched: Vec::new(),
             own: Vec::new(),
+            ignored: Vec::new(),
             topology,
             config,
             weights,
@@ -373,6 +377,18 @@ impl ReplicaPlacer {
     #[must_use]
     pub fn weights(&self) -> &Weights {
         &self.weights
+    }
+
+    /// Sets the weights replicas are scored with from now on.
+    pub fn set_weights(&mut self, weights: Weights) {
+        self.weights = weights;
+    }
+
+    /// Sets the reservations that placements disregard from now on: see
+    /// [`Placer::set_ignored_reservations`](crate::search::Placer::set_ignored_reservations).
+    pub fn set_ignored_reservations(&mut self, reservations: &[ReservationId]) {
+        self.ignored.clear();
+        self.ignored.extend_from_slice(reservations);
     }
 
     /// Places `count` replicas of `request` on `snapshot`, one at a time,
@@ -520,7 +536,7 @@ impl ReplicaPlacer {
         };
 
         acceptable_models(topology, &self.overlay, request, &mut self.models);
-        own_claims(snapshot, &request.workload, &mut self.own);
+        own_claims(snapshot, &request.workload, &self.ignored, &mut self.own);
         let models: Vec<GpuModel> = self.models.iter().map(|(model, _)| model.clone()).collect();
         let mut table =
             SlotTable::build_over(snapshot, &self.overlay, &filters, &models, group).slots;

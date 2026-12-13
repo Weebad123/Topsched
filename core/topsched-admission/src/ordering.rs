@@ -10,6 +10,13 @@
 //! 3. then by the [`OrderingPolicy`] of the entry's queue;
 //! 4. then by workload ID.
 //!
+//! [`OrderedQueues::build_ranked`] puts a *tie rank* between the third
+//! key and the fourth: a number per workload, given by the caller,
+//! that decides between entries equal in everything above it. With
+//! ranks drawn at random it breaks ties fairly instead of by name; with
+//! the same rank for all, which is what [`OrderedQueues::build`] gives,
+//! it changes nothing.
+//!
 //! Entries with an admission check that has not passed may not try
 //! placement at all: they are left out, and listed by
 //! [`held_back`](OrderedQueues::held_back).
@@ -113,6 +120,9 @@ impl OrderingPolicy {
 struct Item<'a> {
     priority: i64,
     key: (u64, u64),
+    /// The caller's tie rank: decides between entries equal in the
+    /// keys before it.
+    tie: u64,
     entry: &'a PendingEntry,
 }
 
@@ -151,9 +161,9 @@ impl Lane<'_> {
 }
 
 /// The first remaining entry of a lane, as the lanes are ordered:
-/// priority (highest first), standing, policy key, workload ID, and the
-/// lane's index.
-type Head<'a> = (Reverse<i64>, u64, (u64, u64), &'a WorkloadId, usize);
+/// priority (highest first), standing, policy key, tie rank, workload
+/// ID, and the lane's index.
+type Head<'a> = (Reverse<i64>, u64, (u64, u64), u64, &'a WorkloadId, usize);
 
 /// The pending entries of a cycle, in the order they try placement.
 ///
@@ -207,6 +217,39 @@ impl<'a> OrderedQueues<'a> {
         config: &'a AdmissionConfig,
         now: Timestamp,
     ) -> Result<Self, AdmissionError> {
+        Self::build_ranked(
+            state,
+            priorities,
+            queues,
+            ledger,
+            history,
+            capacity,
+            config,
+            now,
+            &|_| 0,
+        )
+    }
+
+    /// As [`build`](Self::build), with `tie_rank` deciding between
+    /// entries that are equal in priority, standing and policy key: the
+    /// lower rank goes first, and the workload ID decides only between
+    /// equal ranks. See the [module documentation](self).
+    ///
+    /// # Errors
+    ///
+    /// As [`build`](Self::build).
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_ranked(
+        state: &'a QueueState,
+        priorities: &PriorityRegistry,
+        queues: &'a QueueRegistry,
+        ledger: &QuotaLedger,
+        history: &'a UsageHistory,
+        capacity: &'a GpuDemand,
+        config: &'a AdmissionConfig,
+        now: Timestamp,
+        tie_rank: &dyn Fn(&WorkloadId) -> u64,
+    ) -> Result<Self, AdmissionError> {
         let mut order = Self {
             queues,
             history,
@@ -255,6 +298,7 @@ impl<'a> OrderedQueues<'a> {
             lanes[lane].items.push(Item {
                 priority: effective_priority(entry, priorities, config, now),
                 key: policies[lane].key(entry),
+                tie: tie_rank(&entry.workload),
                 entry,
             });
         }
@@ -265,9 +309,10 @@ impl<'a> OrderedQueues<'a> {
             // The ID makes the order total, so an unstable sort is
             // deterministic all the same.
             lane.items.sort_unstable_by(|a, b| {
-                (Reverse(a.priority), a.key, &a.entry.workload).cmp(&(
+                (Reverse(a.priority), a.key, a.tie, &a.entry.workload).cmp(&(
                     Reverse(b.priority),
                     b.key,
+                    b.tie,
                     &b.entry.workload,
                 ))
             });
@@ -300,6 +345,7 @@ impl<'a> OrderedQueues<'a> {
             Reverse(item.priority),
             of.standing,
             item.key,
+            item.tie,
             &item.entry.workload,
             lane,
         ))

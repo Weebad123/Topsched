@@ -21,7 +21,7 @@
 //!
 //! It is the FNV-1a hash of a canonical encoding of the set:
 //!
-//! * an encoding version byte, currently `1`;
+//! * an encoding version byte, currently `2`;
 //! * every field of the [`PolicyConfig`], in declaration order, nested
 //!   configurations field by field in theirs;
 //! * for each hook, its name and its parameters.
@@ -63,7 +63,7 @@ pub use traits::{AdmissionLimits, PreemptionGate, WeightsPolicy};
 /// The version of the byte encoding behind
 /// [`PolicySet::fingerprint`]. Bump it whenever the encoding changes,
 /// so that old and new fingerprints never agree by accident.
-pub const FINGERPRINT_ENCODING_VERSION: u8 = 1;
+pub const FINGERPRINT_ENCODING_VERSION: u8 = 2;
 
 /// The settings of a policy.
 ///
@@ -92,6 +92,11 @@ pub struct PolicyConfig {
     /// Whether the cycle holds capacity for workloads that cannot
     /// start. Default true.
     pub reservations_enabled: bool,
+    /// The fewest GPUs a workload must ask for to have capacity
+    /// reserved for it. Smaller workloads find room as it comes free;
+    /// holding capacity for each of them would only get in the way.
+    /// Default 8.
+    pub reservation_min_gpus: u32,
     /// Whether workloads may use reserved capacity until it is needed.
     /// Default true.
     pub backfill_enabled: bool,
@@ -131,6 +136,7 @@ impl Default for PolicyConfig {
             index: IndexConfig::default(),
             preemption_enabled: true,
             reservations_enabled: true,
+            reservation_min_gpus: 8,
             backfill_enabled: true,
             inference_first: true,
             tie_shuffle: false,
@@ -212,6 +218,7 @@ fn encode_config(h: &mut Fnv1a, config: &PolicyConfig) {
         index,
         preemption_enabled,
         reservations_enabled,
+        reservation_min_gpus,
         backfill_enabled,
         inference_first,
         tie_shuffle,
@@ -308,6 +315,7 @@ fn encode_config(h: &mut Fnv1a, config: &PolicyConfig) {
 
     h.bool(*preemption_enabled);
     h.bool(*reservations_enabled);
+    h.u32(*reservation_min_gpus);
     h.bool(*backfill_enabled);
     h.bool(*inference_first);
     h.bool(*tie_shuffle);

@@ -12,7 +12,9 @@ use topsched_admission::{
     AdmissionConfig, PendingEntry, PreemptionPlan, PriorityRegistry, QueueRegistry, QueueState,
     QuotaLedger, RunningEntry, UsageHistory,
 };
+use topsched_cycle::decisions::{CycleOutput, DecisionKind, QueueOp};
 use topsched_cycle::inputs::{CarryState, CycleInputs, InFlightPreemption, Signal};
+use topsched_cycle::Scheduler;
 use topsched_index::{ClusterSnapshot, IndexConfig};
 use topsched_model::allocation::{Allocation, AllocationState, RankAssignment};
 use topsched_model::constraints::{Constraints, GpuSelector, Preferences, SparePolicy};
@@ -299,6 +301,7 @@ impl Parts {
             )]),
             terminal_since: BTreeMap::from([(alloc_id("old"), at(now - 3 * MINUTE))]),
             cycle_counter: 7,
+            ..CarryState::default()
         };
         parts.signals = vec![
             Signal::FabricReady {
@@ -453,5 +456,327 @@ impl Rng {
 
     pub fn pick<T: Clone>(&mut self, items: &[T]) -> T {
         items[self.below(items.len() as u32) as usize].clone()
+    }
+}
+
+// ---------------------------------------------------------------------
+// A world that cycles run on
+// ---------------------------------------------------------------------
+
+/// A queue of tenant `acme`, project `research`, in `cohort`.
+pub fn cohort_queue(id: &str, guaranteed: u32, limit: u32, cohort: &str) -> Queue {
+    let of = |gpus: u32| BTreeMap::from([(H100, gpus)]);
+    Queue::new(
+        qid(id),
+        "acme".parse().unwrap(),
+        "research".parse().unwrap(),
+        1,
+        Quota::new(of(guaranteed), of(limit)).unwrap(),
+        ["low", "normal", "high"]
+            .map(|name| name.parse().unwrap())
+            .to_vec(),
+        Some(cohort.to_owned()),
+    )
+    .unwrap()
+}
+
+/// A spec like [`spec`], with everything a test may want to vary.
+#[allow(clippy::too_many_arguments)]
+pub fn spec_with(
+    id: &str,
+    queue: &str,
+    class: &str,
+    kind: WorkloadKind,
+    replicas: u32,
+    gpus_per_replica: u32,
+    spares: SparePolicy,
+    lifecycle: LifecyclePolicy,
+    submitted: u64,
+) -> Workload {
+    Workload::new(
+        wid(id),
+        "acme".parse().unwrap(),
+        "research".parse().unwrap(),
+        qid(queue),
+        class.parse().unwrap(),
+        kind,
+        vec![RoleSet::new("worker", replicas, gpus_per_replica, None, None).unwrap()],
+        Constraints::for_gpu(GpuSelector::Model(H100)),
+        Preferences::default(),
+        spares,
+        lifecycle,
+        at(submitted),
+    )
+    .unwrap()
+}
+
+/// The cluster, the queues and everything else a cycle reads, kept
+/// from cycle to cycle the way a driver keeps them: every unit of an
+/// output is committed, in order, and the carried state is taken over.
+#[derive(Clone)]
+pub struct World {
+    pub snapshot: ClusterSnapshot,
+    pub specs: BTreeMap<WorkloadId, Workload>,
+    pub queues: QueueState,
+    pub quota: QuotaLedger,
+    pub history: UsageHistory,
+    pub priorities: PriorityRegistry,
+    pub registry: QueueRegistry,
+    pub carry: CarryState,
+    pub now: u64,
+    pub epoch: Epoch,
+    pub seed: u64,
+}
+
+impl World {
+    /// An empty cluster on `topology` with the queues given, at [`NOW`].
+    pub fn new(topology: Arc<Topology>, queues: Vec<Queue>) -> Self {
+        let registry = registry(queues);
+        Self {
+            snapshot: ClusterSnapshot::empty(
+                topology,
+                Arc::new(IndexConfig::default()),
+                Revision::new(1),
+            )
+            .unwrap(),
+            specs: BTreeMap::new(),
+            queues: QueueState::new(),
+            quota: QuotaLedger::new(&registry),
+            history: UsageHistory::new(&AdmissionConfig::default(), at(NOW)),
+            priorities: PriorityRegistry::new(classes()).unwrap(),
+            registry,
+            carry: CarryState::default(),
+            now: NOW,
+            epoch: Epoch::new(1),
+            seed: 42,
+        }
+    }
+
+    /// The world the inputs describe.
+    pub fn of(inputs: CycleInputs) -> Self {
+        Self {
+            snapshot: inputs.snapshot,
+            specs: inputs.workloads,
+            queues: inputs.queues,
+            quota: inputs.quota,
+            history: inputs.history,
+            priorities: inputs.priorities,
+            registry: inputs.queue_registry,
+            carry: inputs.carry,
+            now: inputs.now.as_millis(),
+            epoch: inputs.epoch,
+            seed: inputs.seed,
+        }
+    }
+
+    /// Hands in a new workload: its spec, for the next cycle to take in.
+    pub fn submit(&mut self, spec: Workload) {
+        self.specs.insert(spec.id().clone(), spec);
+    }
+
+    pub fn inputs(&self, signals: Vec<Signal>) -> CycleInputs {
+        CycleInputs {
+            snapshot: self.snapshot.clone(),
+            workloads: self.specs.clone(),
+            queues: self.queues.clone(),
+            quota: self.quota.clone(),
+            history: self.history.clone(),
+            priorities: self.priorities.clone(),
+            queue_registry: self.registry.clone(),
+            signals,
+            carry: self.carry.clone(),
+            now: at(self.now),
+            epoch: self.epoch,
+            seed: self.seed,
+        }
+    }
+
+    /// Commits every unit of `output`, in order, and takes over its
+    /// carried state. Specs of workloads that finished, were withdrawn
+    /// or could not be submitted are dropped.
+    ///
+    /// Panics if a unit does not commit.
+    pub fn commit(&mut self, output: &CycleOutput) {
+        assert_eq!(
+            output.revision_base,
+            self.snapshot.revision(),
+            "the output is for another revision"
+        );
+        for unit in &output.units {
+            let revision = self.snapshot.revision().checked_next().unwrap();
+            self.snapshot = unit
+                .commit(
+                    &self.snapshot,
+                    &mut self.queues,
+                    &mut self.quota,
+                    &mut self.history,
+                    revision,
+                    at(self.now),
+                )
+                .unwrap_or_else(|error| panic!("unit {} did not commit: {error}", unit.seq));
+            for op in &unit.queue_ops {
+                if let QueueOp::Finish { workload, .. } | QueueOp::Withdraw { workload } = op {
+                    self.specs.remove(workload);
+                }
+            }
+            if let (DecisionKind::Rejected, Some(workload)) = (unit.kind, &unit.workload) {
+                let known = self.queues.pending().contains_key(workload)
+                    || self.queues.running().contains_key(workload);
+                if !known {
+                    self.specs.remove(workload);
+                }
+            }
+        }
+        self.carry = output.carry.clone();
+    }
+
+    /// Runs one cycle on the world with `signals` and commits it.
+    pub fn step(&mut self, scheduler: &mut Scheduler, signals: Vec<Signal>) -> CycleOutput {
+        let output = scheduler
+            .run(self.inputs(signals))
+            .unwrap_or_else(|error| panic!("the cycle failed: {error}"));
+        output.validate().unwrap();
+        self.commit(&output);
+        output
+    }
+
+    /// The allocation `workload` runs on.
+    pub fn allocation_of(&self, workload: &str) -> Option<&Allocation> {
+        let run = self.queues.running().get(&wid(workload))?;
+        self.snapshot.allocation(&run.allocation)
+    }
+
+    /// The state of the allocation `workload` runs on.
+    pub fn state_of(&self, workload: &str) -> Option<AllocationState> {
+        self.allocation_of(workload).map(Allocation::state)
+    }
+
+    /// The signals that move every allocation one step on: fabric
+    /// ready, bound, started, and released for those being released.
+    pub fn progress(&self) -> Vec<Signal> {
+        let mut signals = Vec::new();
+        for (id, allocation) in self.snapshot.allocations().iter() {
+            let allocation_id = id.clone();
+            signals.push(match allocation.state() {
+                AllocationState::Committed => Signal::FabricReady {
+                    allocation: allocation_id,
+                },
+                AllocationState::FabricReady => Signal::Bound {
+                    allocation: allocation_id,
+                },
+                AllocationState::Bound => Signal::Started {
+                    allocation: allocation_id,
+                },
+                AllocationState::Releasing => Signal::ReleaseConfirmed {
+                    allocation: allocation_id,
+                },
+                _ => continue,
+            });
+        }
+        signals
+    }
+
+    /// Runs cycles with [`progress`](Self::progress) signals until
+    /// `workload` is Running; panics if it is not after ten.
+    pub fn run_until_running(&mut self, scheduler: &mut Scheduler, workload: &str) {
+        for _ in 0..10 {
+            if self.state_of(workload) == Some(AllocationState::Running) {
+                return;
+            }
+            let signals = self.progress();
+            self.step(scheduler, signals);
+            self.now += 1_000;
+        }
+        assert_eq!(self.state_of(workload), Some(AllocationState::Running));
+    }
+
+    /// The GPUs of each model the allocations of the workloads running
+    /// in `queue` hold.
+    pub fn held_by(&self, queue: &QueueId) -> BTreeMap<GpuModel, u32> {
+        let topology = self.snapshot.topology();
+        let mut held = BTreeMap::new();
+        for run in self.queues.running().values() {
+            if &run.queue != queue {
+                continue;
+            }
+            let allocation = self
+                .snapshot
+                .allocation(&run.allocation)
+                .unwrap_or_else(|| panic!("allocation {} is missing", run.allocation));
+            for gpu in allocation.gpus() {
+                let model = topology.gpu(gpu).unwrap().spec.model().clone();
+                *held.entry(model).or_insert(0) += 1;
+            }
+        }
+        held
+    }
+
+    /// Checks everything that must hold between cycles, whatever
+    /// happened in them. Panics with what does not.
+    pub fn check_invariants(&self) {
+        // The snapshot's indexes agree with a recount from scratch.
+        let mismatches = self.snapshot.check();
+        assert!(mismatches.is_empty(), "snapshot mismatches: {mismatches:?}");
+        // The parts agree with each other: the next cycle can run.
+        let found = self.inputs(Vec::new()).inconsistencies();
+        assert!(found.is_empty(), "inconsistent: {found:?}");
+
+        // Quota: the ledger says what the allocations hold, no queue is
+        // over its limit, and a queue that cannot borrow is within its
+        // guarantee.
+        let mut total = 0u32;
+        for queue in self.registry.queues() {
+            let id = queue.id();
+            let held = self.held_by(id);
+            let in_use: BTreeMap<GpuModel, u32> = self
+                .quota
+                .usage_of(id)
+                .filter(|&(_, gpus)| gpus > 0)
+                .map(|(model, gpus)| (model.clone(), gpus))
+                .collect();
+            assert_eq!(in_use, held, "queue {id}: ledger against allocations");
+            for (model, &gpus) in &held {
+                assert!(
+                    gpus <= self.quota.limit(id, model),
+                    "queue {id} holds {gpus} {model}, over its limit"
+                );
+                if self.registry.cohort_of(id).is_none() {
+                    assert!(
+                        gpus <= self.quota.guaranteed(id, model),
+                        "queue {id} holds {gpus} {model}, over its guarantee, with no cohort"
+                    );
+                }
+                total += gpus;
+            }
+        }
+        assert!(total as usize <= self.snapshot.topology().gpu_count());
+
+        // Gangs: a workload has all its GPUs or none; no GPU twice.
+        let mut seen = BTreeSet::new();
+        for (id, allocation) in self.snapshot.allocations().iter() {
+            if allocation.state().is_terminal() {
+                continue;
+            }
+            for gpu in allocation.gpus() {
+                assert!(seen.insert(gpu), "GPU {gpu} is held twice ({id})");
+            }
+        }
+        for (id, run) in self.queues.running() {
+            let spec = &self.specs[id];
+            let allocation = self.snapshot.allocation(&run.allocation).unwrap();
+            if spec.kind() != WorkloadKind::Inference {
+                assert_eq!(
+                    allocation.ranks().len() as u32,
+                    spec.total_gpus(),
+                    "workload {id} runs on part of its gang"
+                );
+            }
+        }
+
+        // Carried state: every allocation that waits for a signal has a
+        // deadline once a cycle has seen it.
+        for id in self.carry.deadlines.keys() {
+            assert!(self.snapshot.allocation(id).is_some());
+        }
     }
 }

@@ -8,8 +8,9 @@
 //! the time and the seed are inputs. The same inputs under the same
 //! policy always give the same output.
 //!
-//! This crate holds the contracts of that function: what goes in, what
-//! comes out, and the policy that shapes the decisions in between.
+//! This crate holds that function, [`Scheduler::run`], and its
+//! contracts: what goes in, what comes out, and the policy that shapes
+//! the decisions in between.
 //!
 //! # Module map
 //!
@@ -20,9 +21,10 @@
 //! | [`policy`] | [`PolicyConfig`], the hooks of a [`PolicySet`], its fingerprint and the [`PolicyRegistry`]. |
 //! | [`inputs`] | [`Signal`], [`CarryState`] and [`CycleInputs`], with the check that they agree with each other. |
 //! | [`decisions`] | [`QueueOp`], [`Notice`], [`CommitUnit`] and [`CycleOutput`]: what a cycle hands back, and how it is applied. |
-//!
-//! The modules [`cycle`], [`lifecycle`], [`resize`] and [`explain`] are
-//! not yet implemented.
+//! | [`lifecycle`] | What each lifecycle signal does to an allocation and its workload, and the sweep for what no signal reported. |
+//! | [`resize`] | Replacing a failed GPU and scaling the replicas of a running workload. |
+//! | [`explain`] | [`DecisionRecord`]: why a decision came out as it did, and the [`ExplainIndex`] that answers for it later. |
+//! | [`cycle`] | The [`Scheduler`] and the phases of a cycle. |
 //!
 //! # The contracts
 //!
@@ -68,17 +70,13 @@ pub mod inputs;
 
 pub mod decisions;
 
-/// The cycle itself. Not yet implemented.
-pub mod cycle;
-
-/// Moving allocations through their lifecycle. Not yet implemented.
 pub mod lifecycle;
 
-/// Resizing running workloads. Not yet implemented.
 pub mod resize;
 
-/// Explaining decisions. Not yet implemented.
 pub mod explain;
+
+pub mod cycle;
 
 pub use topsched_admission;
 pub use topsched_index;
@@ -88,11 +86,12 @@ pub use topsched_placement;
 pub use topsched_topology;
 
 pub use crate::clock::{Clock, FixedClock, ManualClock};
-pub use crate::decisions::{
-    CommitUnit, CycleMetrics, CycleOutput, DecisionKind, DecisionRecord, Notice, QueueOp,
-};
+pub use crate::cycle::Scheduler;
+pub use crate::decisions::{CommitUnit, CycleMetrics, CycleOutput, DecisionKind, Notice, QueueOp};
+pub use crate::explain::{DecisionRecord, ExplainIndex};
 pub use crate::inputs::{CarryState, CycleInputs, InFlightPreemption, Signal};
 pub use crate::policy::{PolicyConfig, PolicyRegistry, PolicySet};
+pub use crate::resize::ResizeScratch;
 pub use crate::rng::{DetRng, SplitMix64};
 
 /// The inputs of a cycle, or of one of its parts, are invalid.

@@ -205,8 +205,11 @@ pub fn release_estimate(
 }
 
 /// An ID for a reservation of `entry` made at `now` that none of
-/// `existing` has.
-fn fresh_id(entry: &PendingEntry, existing: &[Reservation], now: Timestamp) -> ReservationId {
+/// `existing` has: `rsv-<workload>-<now>`, with the workload's name cut
+/// short if the ID would be too long, and a number after it if the ID
+/// is taken.
+#[must_use]
+pub fn fresh_id(entry: &PendingEntry, existing: &[Reservation], now: Timestamp) -> ReservationId {
     const LONGEST: usize = topsched_model::ids::MAX_NAME_LEN;
     let name = entry.workload.as_str();
     for attempt in 0u32.. {
