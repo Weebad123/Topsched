@@ -75,7 +75,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use topsched_index::ClusterSnapshot;
 use topsched_model::gpu::GpuModel;
 use topsched_model::ids::{AllocationId, DomainId, DurationMs, QueueId, Timestamp, WorkloadId};
@@ -91,7 +91,7 @@ use crate::reservation::standing_against;
 use crate::AdmissionConfig;
 
 /// Why a victim may be stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PreemptionCause {
     /// The requester's class is higher and may preempt.
@@ -101,7 +101,7 @@ pub enum PreemptionCause {
 }
 
 /// One workload a plan stops.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Victim {
     /// The workload.
     pub workload: WorkloadId,
@@ -123,7 +123,7 @@ pub struct Victim {
 }
 
 /// The workloads to stop, and the domain they make room in.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreemptionPlan {
     /// The domain that has room once the victims are gone.
     pub domain: DomainId,

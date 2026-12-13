@@ -528,6 +528,16 @@ pub struct Finished {
     pub attained_gpu_ms: u64,
 }
 
+/// Everything a [`QueueState`] holds about one workload, as
+/// [`QueueState::save`] took it: enough to put the workload back exactly
+/// as it was with [`QueueState::restore`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedWorkload {
+    pending: Option<PendingEntry>,
+    running: Option<RunningEntry>,
+    started: Option<PendingEntry>,
+}
+
 /// The workloads admission knows: those waiting and those running.
 ///
 /// See the [module documentation](self#the-life-of-a-workload). A
@@ -615,6 +625,43 @@ impl QueueState {
         self.running
             .get_mut(id)
             .ok_or_else(|| AdmissionError::UnknownWorkload(id.clone()))
+    }
+
+    /// Everything the state holds about workload `id`, to be put back
+    /// later with [`restore`](Self::restore). For a workload the state
+    /// does not know, that is nothing: restoring it removes the workload.
+    ///
+    /// Saving the workloads an operation touches and restoring them if
+    /// it fails undoes the operation without copying the whole state.
+    #[must_use]
+    pub fn save(&self, id: &WorkloadId) -> SavedWorkload {
+        SavedWorkload {
+            pending: self.pending.get(id).cloned(),
+            running: self.running.get(id).cloned(),
+            started: self.started.get(id).cloned(),
+        }
+    }
+
+    /// Puts workload `id` back as it was when `saved` was taken with
+    /// [`save`](Self::save) for the same ID: waiting, running or
+    /// unknown, with every field as it was. Other workloads are not
+    /// touched.
+    pub fn restore(&mut self, id: &WorkloadId, saved: SavedWorkload) {
+        if let Some(current) = self.pending.remove(id) {
+            self.unindex(&current);
+        }
+        self.running.remove(id);
+        self.started.remove(id);
+        if let Some(pending) = saved.pending {
+            self.index(&pending);
+            self.pending.insert(id.clone(), pending);
+        }
+        if let Some(running) = saved.running {
+            self.running.insert(id.clone(), running);
+        }
+        if let Some(started) = saved.started {
+            self.started.insert(id.clone(), started);
+        }
     }
 
     /// Adds a waiting workload.

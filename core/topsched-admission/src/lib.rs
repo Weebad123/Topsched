@@ -124,6 +124,7 @@ pub use crate::fairshare::UsageHistory;
 pub use crate::ordering::{OrderedQueues, OrderingPolicy};
 pub use crate::queue::{
     CheckState, Finished, PendingEntry, PriorityRegistry, QueueRegistry, QueueState, RunningEntry,
+    SavedWorkload,
 };
 pub use crate::quota::QuotaLedger;
 

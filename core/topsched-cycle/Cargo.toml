@@ -1,5 +1,6 @@
 [package]
 name = "topsched-cycle"
+description = "The scheduling cycle of topsched: its inputs, its policies and the decisions it hands back, with the clock and random numbers it runs on."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,3 +13,8 @@ topsched-index = { path = "../topsched-index" }
 topsched-admission = { path = "../topsched-admission" }
 topsched-placement = { path = "../topsched-placement" }
 topsched-perfmodel = { path = "../topsched-perfmodel" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

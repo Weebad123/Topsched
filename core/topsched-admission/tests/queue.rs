@@ -777,3 +777,50 @@ fn many_workloads_move_through_the_state_and_the_index_holds() {
     );
     let _ = demand(&[]);
 }
+
+#[test]
+fn a_saved_workload_is_restored_exactly() {
+    let queues = two_queues();
+    let mut state = QueueState::new();
+    for (id, queue) in [("w1", "a"), ("w2", "a"), ("w3", "b")] {
+        state
+            .submit(pending(id, &spec_in(queue, 2, 0), &queues))
+            .unwrap();
+    }
+    let w1 = wid("w1");
+    state
+        .start(&w1, run(&state.pending()[&w1].clone(), 10))
+        .unwrap();
+    let before = state.clone();
+
+    // Whatever is done to the saved workloads, restoring undoes it: a
+    // run ended, a waiting one tried, started and withdrawn, and one
+    // that did not exist submitted.
+    let w2 = wid("w2");
+    let w9 = wid("w9");
+    let saved: Vec<_> = [&w1, &w2, &w9].map(|id| (id, state.save(id))).into();
+    state.requeue(&w1, at(500)).unwrap();
+    state
+        .record_attempt(&w2, ReasonTrail::new(), at(600))
+        .unwrap();
+    state
+        .start(&w2, run(&state.pending()[&w2].clone(), 700))
+        .unwrap();
+    state.finish(&w2, at(800)).unwrap();
+    state
+        .submit(pending("w9", &spec_in("b", 1, 0), &queues))
+        .unwrap();
+    assert_ne!(state, before);
+    for (id, saved) in saved.into_iter().rev() {
+        state.restore(id, saved);
+    }
+    assert_eq!(state, before);
+    assert_indexed(&state);
+    // A requeue after the restore sees the run as it was: the entry
+    // kept aside while it runs came back too.
+    assert_eq!(state.requeue(&w1, at(1_010)).unwrap().started_at, at(10));
+    assert_eq!(state.pending()[&w1].attained_gpu_ms, 2 * 1_000);
+    // Saving is a copy: it compares equal to a second one.
+    assert_eq!(before.save(&w1), before.save(&w1));
+    assert_ne!(before.save(&w1), before.save(&w2));
+}
