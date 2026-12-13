@@ -1,6 +1,6 @@
 [package]
 name = "topsched-admission"
-description = "Admission for topsched: queues, quotas, cohorts, fair share, aging and the order in which waiting workloads try placement."
+description = "Admission for topsched: queues, quotas, cohorts, fair share, aging, the order in which waiting workloads try placement, and admission decisions, reservations, backfill and preemption."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 topsched-model = { path = "../topsched-model" }
+topsched-topology = { path = "../topsched-topology" }
+topsched-index = { path = "../topsched-index" }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 

@@ -119,6 +119,16 @@ impl<'a> CohortView<'a> {
             .is_some_and(|cohort| n <= self.available(cohort, model))
     }
 
+    /// Whether `a` and `b` are different queues of one cohort.
+    #[must_use]
+    pub fn lends_to(&self, a: &QueueId, b: &QueueId) -> bool {
+        a != b
+            && self
+                .registry
+                .cohort_of(a)
+                .is_some_and(|cohort| self.registry.cohort_of(b) == Some(cohort))
+    }
+
     /// The GPUs of `model` that `queue` could take back from the other
     /// members of its cohort: the smaller of its unused guarantee and
     /// what those members have borrowed. Zero for a queue in no cohort.

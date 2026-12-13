@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod cluster;
+
 use topsched_admission::{
     AdmissionConfig, GpuDemand, PendingEntry, PriorityRegistry, QueueRegistry, RunningEntry,
 };

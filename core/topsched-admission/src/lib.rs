@@ -2,8 +2,16 @@
 //!
 //! Admission decides which waiting workloads may try placement in a
 //! scheduling cycle, and in what order, within each queue's quota and its
-//! fair share of the cluster. It knows nothing of topology: it counts
-//! GPUs per model, and leaves finding them to the placer.
+//! fair share of the cluster. It also looks after the workloads that
+//! cannot start: it holds capacity for them, lets others use that
+//! capacity while it would stand idle, and chooses whom to stop when
+//! waiting is not enough.
+//!
+//! Queues, quotas, fair share and the order count GPUs per model and
+//! know nothing of topology. The decisions built on them read a
+//! [`ClusterSnapshot`](topsched_index::ClusterSnapshot) for what is free
+//! and where, but only through its counters: finding the GPUs themselves
+//! is left to the placer.
 //!
 //! # Module map
 //!
@@ -15,9 +23,10 @@
 //! | [`fairshare`] | [`UsageHistory`] and [`standing_bp`](fairshare::standing_bp): how much a queue has had, against its weight. |
 //! | [`aging`] | [`effective_priority`](aging::effective_priority): priority that grows with waiting. |
 //! | [`ordering`] | [`OrderingPolicy`] and [`OrderedQueues`]: the order of a cycle. |
-//!
-//! The modules [`admit`], [`reservation`], [`backfill`] and [`preemption`]
-//! are not yet implemented.
+//! | [`admit`] | [`AdmissionController`] and [`admit_cycle`](admit::admit_cycle): whether a workload may try placement now. |
+//! | [`reservation`] | [`ReservationPlanner`]: capacity held for a workload that cannot start yet. |
+//! | [`backfill`] | [`BackfillAdvisor`]: who may use reserved capacity until it is needed. |
+//! | [`preemption`] | [`PreemptionPlanner`]: whom to stop so that a workload can start. |
 //!
 //! # A cycle
 //!
@@ -38,6 +47,20 @@
 //! ordering does changes the [`QueueState`], the [`QuotaLedger`] or the
 //! [`UsageHistory`] it was built from: the caller commits what it
 //! decides.
+//!
+//! [`admit_cycle`](admit::admit_cycle) drives that loop with the
+//! [`AdmissionController`] in the place of "try placement": it decides
+//! each entry from quota, admission checks and a bound on free capacity,
+//! and returns the decisions. For a workload that is blocked on capacity
+//! the scheduling cycle can then ask
+//!
+//! * the [`ReservationPlanner`] where and when enough capacity comes
+//!   free, and hold it;
+//! * the [`BackfillAdvisor`] whether a smaller workload may run on
+//!   capacity held for another until then;
+//! * the [`PreemptionPlanner`] which running workloads to stop.
+//!
+//! None of them changes anything either. Each returns what it would do.
 //!
 //! # Conventions
 //!
@@ -75,20 +98,26 @@ pub mod aging;
 
 pub mod ordering;
 
-/// The admission decision for one workload. Not yet implemented.
+mod domains;
+
 pub mod admit;
 
-/// Reservations for workloads that would otherwise starve. Not yet
-/// implemented.
 pub mod reservation;
 
-/// Backfilling reserved capacity. Not yet implemented.
 pub mod backfill;
 
-/// Choosing workloads to preempt. Not yet implemented.
 pub mod preemption;
 
+pub use topsched_index;
 pub use topsched_model;
+pub use topsched_topology;
+
+pub use crate::admit::{AdmissionController, AdmissionDecision, BlockKind};
+
+pub use crate::backfill::{BackfillAdvisor, BackfillGrant};
+pub use crate::domains::SEARCH_LEVELS;
+pub use crate::preemption::{PreemptionOutcome, PreemptionPlan, PreemptionPlanner};
+pub use crate::reservation::{ReservationAction, ReservationPlanner};
 
 pub use crate::cohort::CohortView;
 pub use crate::fairshare::UsageHistory;
@@ -236,6 +265,22 @@ pub struct AdmissionConfig {
     /// Queues ordered otherwise than by `default_policy`. Empty by
     /// default.
     pub queue_policies: BTreeMap<QueueId, OrderingPolicy>,
+    /// How long after its expected start a reservation still holds:
+    /// what a reserved workload's start may slip by before its
+    /// reservation lapses and is planned afresh. Above zero. Default 10
+    /// minutes.
+    pub reservation_slip_tolerance: DurationMs,
+    /// How long a running workload that did not say how long it runs is
+    /// taken to run, when the time its GPUs come free is estimated.
+    /// Default 4 hours.
+    pub default_runtime_estimate: DurationMs,
+    /// The most workloads one preemption plan may stop. Zero switches
+    /// preemption off. Default 32.
+    pub max_preemption_victims: u32,
+    /// How long a workload must have been running before it can be
+    /// preempted, so that a workload is not stopped the moment it
+    /// starts. Default zero: at once.
+    pub min_runtime_before_preemption: DurationMs,
 }
 
 impl Default for AdmissionConfig {
@@ -248,12 +293,17 @@ impl Default for AdmissionConfig {
             aging_cap: 1_000,
             default_policy: OrderingPolicy::Fifo,
             queue_policies: BTreeMap::new(),
+            reservation_slip_tolerance: DurationMs::from_millis(10 * 60 * 1_000),
+            default_runtime_estimate: DurationMs::from_millis(4 * 60 * 60 * 1_000),
+            max_preemption_victims: 32,
+            min_runtime_before_preemption: DurationMs::ZERO,
         }
     }
 }
 
 impl AdmissionConfig {
-    /// Checks that `half_life` and `aging_step` are above zero and that
+    /// Checks that `half_life`, `aging_step` and
+    /// `reservation_slip_tolerance` are above zero and that
     /// `current_weight` and `history_weight` are not both zero.
     ///
     /// # Errors
@@ -281,6 +331,9 @@ impl AdmissionConfig {
         }
         if self.aging_step == DurationMs::ZERO {
             return invalid("aging_step", "must be above zero");
+        }
+        if self.reservation_slip_tolerance == DurationMs::ZERO {
+            return invalid("reservation_slip_tolerance", "must be above zero");
         }
         Ok(())
     }
@@ -362,6 +415,10 @@ mod tests {
         assert_eq!(config.aging_step.as_millis(), 21_600_000);
         assert_eq!(config.aging_cap, 1_000);
         assert_eq!(config.default_policy, OrderingPolicy::Fifo);
+        assert_eq!(config.reservation_slip_tolerance.as_millis(), 600_000);
+        assert_eq!(config.default_runtime_estimate.as_millis(), 14_400_000);
+        assert_eq!(config.max_preemption_victims, 32);
+        assert_eq!(config.min_runtime_before_preemption, DurationMs::ZERO);
         assert_eq!(config.validate(), Ok(()));
     }
 
@@ -393,6 +450,13 @@ mod tests {
                 ..base()
             }),
             "current_weight"
+        );
+        assert_eq!(
+            field(AdmissionConfig {
+                reservation_slip_tolerance: DurationMs::ZERO,
+                ..base()
+            }),
+            "reservation_slip_tolerance"
         );
         // One weight of zero is a choice, not a mistake; so is no aging.
         let one_sided = AdmissionConfig {
