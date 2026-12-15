@@ -26,17 +26,23 @@
 //!
 //! # Concurrency
 //!
-//! The hub takes `&mut self` and holds no lock of its own. A backend
-//! keeps it behind the same lock as its state, so that registering a
-//! watcher with a backlog read at revision `R` and dispatching the
-//! revision after `R` cannot interleave wrongly. Each watcher also
-//! remembers the next revision it expects and ignores anything older,
-//! so a revision is never delivered twice.
+//! The hub takes `&mut self` and holds no lock of its own; a backend
+//! keeps it behind one. Two things are then the backend's to see to,
+//! and [`memory`](crate::memory#locking) says how both backends do:
+//!
+//! * revisions are dispatched in the order they were made, since a
+//!   watcher that has been sent a revision takes an older one for a
+//!   repeat and drops it;
+//! * a watcher is registered with a backlog that ends exactly where
+//!   live dispatch begins, so that no revision falls between the two.
+//!
+//! Each watcher remembers the next revision it expects and ignores
+//! anything older, so a revision is never delivered twice.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -301,6 +307,91 @@ pub struct WatchHub {
     /// The prefix of every watcher, by ID.
     prefixes: BTreeMap<WatchId, Vec<u8>>,
     dropped: Arc<Dropped>,
+}
+
+/// Something on its way to the watchers.
+#[derive(Debug)]
+enum Outgoing {
+    /// The events of a revision.
+    Events(Revision, Vec<WatchEvent>),
+    /// Word that the store has reached a revision.
+    Progress(Revision),
+}
+
+/// A [`WatchHub`] with a queue in front of it, which is how a backend
+/// keeps its fan-out off the lock its readers need and still delivers
+/// revisions in the order they were made.
+///
+/// A writer [queues](Self::queue_events) what it changed while it still
+/// holds the lock that put its change in order, which costs it a push;
+/// it gives the lock up and then [delivers](Self::deliver). Delivery
+/// takes the queue in order under the hub's lock, so whichever writer
+/// gets there first sends everything queued so far, its own or not,
+/// and no writer returns before its own has been sent.
+#[derive(Debug)]
+pub(crate) struct Outbox {
+    pending: Mutex<VecDeque<Outgoing>>,
+    hub: Mutex<WatchHub>,
+}
+
+impl Outbox {
+    pub(crate) fn new(hub: WatchHub) -> Self {
+        Self {
+            pending: Mutex::new(VecDeque::new()),
+            hub: Mutex::new(hub),
+        }
+    }
+
+    /// The hub, to register a watcher with. Neither the hub nor the
+    /// queue holds an invariant a panic could break halfway that the
+    /// next dispatch does not put right, so a poisoned lock is used all
+    /// the same.
+    pub(crate) fn hub(&self) -> MutexGuard<'_, WatchHub> {
+        self.hub.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn queue(&self, outgoing: Outgoing) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(outgoing);
+    }
+
+    /// Queues the events of `revision`, if there are any. To be called
+    /// under the lock that orders the store's writes.
+    pub(crate) fn queue_events(&self, revision: Revision, events: Vec<WatchEvent>) {
+        if !events.is_empty() {
+            self.queue(Outgoing::Events(revision, events));
+        }
+    }
+
+    /// Queues a progress notification at `revision`, the store's
+    /// revision. To be called under the same lock, so that it follows
+    /// the events of every revision up to that one.
+    pub(crate) fn queue_progress(&self, revision: Revision) {
+        self.queue(Outgoing::Progress(revision));
+    }
+
+    /// Sends everything queued, in the order it was queued. To be
+    /// called once the lock has been given up. When it returns, all
+    /// that was queued before the call has been sent.
+    pub(crate) fn deliver(&self) {
+        let mut hub = self.hub();
+        loop {
+            // The queue's lock is held for the pop alone, not while the
+            // hub fans the item out.
+            let next = self
+                .pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            match next {
+                Some(Outgoing::Events(revision, events)) => hub.dispatch(revision, &events),
+                Some(Outgoing::Progress(revision)) => hub.progress(revision),
+                None => break,
+            }
+        }
+    }
 }
 
 impl Default for WatchHub {
@@ -768,6 +859,67 @@ mod tests {
         let got = drain(&mut b);
         assert_eq!(got.len(), 2);
         assert_eq!(got[1], Err(StoreError::WatchClosed));
+    }
+
+    #[test]
+    fn the_outbox_delivers_in_the_order_things_were_queued() {
+        let outbox = Outbox::new(WatchHub::default());
+        let mut stream = outbox.hub().register(Vec::new(), rev(1), Vec::new());
+        outbox.queue_events(rev(1), vec![put(b"a", b"", 1)]);
+        outbox.queue_events(rev(2), Vec::new()); // nothing to send
+        outbox.queue_events(rev(2), vec![put(b"b", b"", 2)]);
+        outbox.queue_progress(rev(2));
+        outbox.queue_events(rev(3), vec![put(b"c", b"", 3)]);
+        assert!(stream.try_next().is_none(), "queued is not sent");
+        outbox.deliver();
+        let got: Vec<(u64, bool)> = drain(&mut stream)
+            .into_iter()
+            .map(|response| {
+                let response = response.unwrap();
+                (response.revision.get(), response.progress)
+            })
+            .collect();
+        assert_eq!(got, [(1, false), (2, false), (2, true), (3, false)]);
+        // Nothing queued: nothing to do.
+        outbox.deliver();
+        assert!(stream.try_next().is_none());
+    }
+
+    /// Many writers, each queueing under the lock that orders them and
+    /// delivering after it: the watcher gets every revision, in order,
+    /// and each writer's own has been sent by the time it is done.
+    #[test]
+    fn the_outbox_keeps_order_between_threads() {
+        const WRITERS: u64 = 8;
+        const EACH: u64 = 500;
+        let outbox = Outbox::new(WatchHub::new(1 << 16).unwrap());
+        let mut stream = outbox.hub().register(Vec::new(), rev(1), Vec::new());
+        // The lock that stands for the store's state, and its revision.
+        let order = Mutex::new(0u64);
+        let delivered = std::sync::atomic::AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..WRITERS {
+                scope.spawn(|| {
+                    for _ in 0..EACH {
+                        let mut revision = order.lock().unwrap();
+                        *revision += 1;
+                        let mine = *revision;
+                        outbox.queue_events(rev(mine), vec![put(b"k", b"", mine)]);
+                        drop(revision);
+                        outbox.deliver();
+                        // Mine is out, whoever sent it.
+                        delivered.fetch_max(mine, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(delivered.load(Ordering::SeqCst), WRITERS * EACH);
+        let revisions: Vec<u64> = drain(&mut stream)
+            .into_iter()
+            .map(|response| response.unwrap().revision.get())
+            .collect();
+        let expected: Vec<u64> = (1..=WRITERS * EACH).collect();
+        assert_eq!(revisions, expected);
     }
 
     #[test]

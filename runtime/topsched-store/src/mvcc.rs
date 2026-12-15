@@ -38,6 +38,26 @@
 //! [`history`](MvccState::history) gives back the very events, in the
 //! very order, that the transaction returned.
 //!
+//! # Plans and records
+//!
+//! Every step that can change the store comes in two halves. A *plan*
+//! ([`plan_txn`](MvccState::plan_txn), [`plan_expire`](MvccState::plan_expire)
+//! and the like) reads the state and works out what the step would do,
+//! as a [`TxnRecord`]: the events of the keys it changes and the
+//! [`LeaseChange`]s it makes. It changes nothing.
+//! [`apply_record`](MvccState::apply_record) then makes those changes.
+//! The calls that do both at once, such as
+//! [`apply_txn`](MvccState::apply_txn), are exactly a plan followed by
+//! its application; there is one implementation of what a step means.
+//!
+//! A backend that must not show a change before it is durable plans,
+//! writes the record down, and applies it only once that has succeeded.
+//! After a restart it applies the records it wrote, in order, and
+//! arrives at the same state, byte for byte. `apply_record` refuses a
+//! record that does not follow from the state it is applied to, so a
+//! record missing from the log, or one out of place, is found rather
+//! than papered over.
+//!
 //! # Compaction
 //!
 //! [`compact(c)`](MvccState::compact) forgets how the store came to be
@@ -156,6 +176,73 @@ pub struct LeaseExpiry {
     pub events: Vec<WatchEvent>,
 }
 
+/// One change to a lease, as a step makes it and a backend logs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeaseChange {
+    /// A lease was granted.
+    Granted {
+        /// The lease. Always the next ID the store had to give.
+        id: LeaseId,
+        /// How long it lasts after it is granted or kept alive.
+        ttl: DurationMs,
+        /// When it expires unless kept alive.
+        expires_at: Timestamp,
+    },
+    /// A lease was kept alive.
+    KeptAlive {
+        /// The lease.
+        id: LeaseId,
+        /// Its new expiry.
+        expires_at: Timestamp,
+    },
+    /// A lease ended: it was revoked or it expired. The deletes of the
+    /// keys it held are among the events of the same record.
+    Ended {
+        /// The lease.
+        id: LeaseId,
+    },
+}
+
+/// What one step does to the store: the outcome of a plan, the input of
+/// [`MvccState::apply_record`], and what a persistent backend writes to
+/// its log. See the [module documentation](self#plans-and-records).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TxnRecord {
+    /// The store's revision once the record is applied: the next one if
+    /// the record has events, the one it found if it has none.
+    pub revision: Revision,
+    /// The changes to keys, in the order the step made them. No key
+    /// appears twice.
+    pub events: Vec<WatchEvent>,
+    /// The changes to leases, in the order the step made them.
+    pub lease_changes: Vec<LeaseChange>,
+}
+
+impl TxnRecord {
+    /// Whether the record changes nothing at all, so that there is
+    /// nothing to write down or to apply.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.lease_changes.is_empty()
+    }
+
+    /// Whether applying the record moves the store to a new revision:
+    /// whether it has events.
+    #[must_use]
+    pub fn advances(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    /// The leases the record ends, in the order it ends them.
+    pub fn ended(&self) -> impl Iterator<Item = LeaseId> + '_ {
+        self.lease_changes.iter().filter_map(|change| match change {
+            LeaseChange::Ended { id } => Some(*id),
+            LeaseChange::Granted { .. } | LeaseChange::KeptAlive { .. } => None,
+        })
+    }
+}
+
 /// The versioned state of the store. See the
 /// [module documentation](self).
 ///
@@ -238,11 +325,6 @@ fn latest_live(chain: &[Version]) -> Option<&Version> {
     chain.last().and_then(live)
 }
 
-/// The position of the next event.
-fn seq_of(events: &[WatchEvent]) -> u64 {
-    u64::try_from(events.len()).unwrap_or(u64::MAX)
-}
-
 /// The start and end of a range of keys.
 type KeyBounds = (Bound<Vec<u8>>, Bound<Vec<u8>>);
 
@@ -278,32 +360,169 @@ fn as_range(bounds: &KeyBounds) -> (Bound<&[u8]>, Bound<&[u8]>) {
     )
 }
 
-/// Deletes the key whose versions are `chain`, if it exists: adds a
-/// tombstone at `next`, detaches the key from its lease and records the
-/// event. Returns what the key held.
-fn tombstone(
-    chain: &mut Vec<Version>,
-    key: &[u8],
-    leases: &mut BTreeMap<LeaseId, Lease>,
+/// Whether `version`, a live version of some key, is that key as `kv`
+/// describes it.
+fn same(version: &Version, kv: &KeyValue) -> bool {
+    version.value.as_deref() == Some(kv.value.as_slice())
+        && version.create_revision == kv.create_revision
+        && version.revision == kv.mod_revision
+        && version.version == kv.version
+        && version.lease == kv.lease
+}
+
+/// A transaction being planned: the state it reads, and what it has
+/// decided to change so far.
+struct Plan<'a> {
+    state: &'a MvccState,
+    /// The revision the changes will carry.
     next: Revision,
-    events: &mut Vec<WatchEvent>,
-) -> Option<KeyValue> {
-    let prev = latest_live(chain)?;
-    let prev_kv = prev.kv(key);
-    if let Some(lease) = prev.lease.and_then(|id| leases.get_mut(&id)) {
-        lease.keys.remove(key);
+    events: Vec<WatchEvent>,
+    /// The keys changed so far, with the position of the event that
+    /// changed each. Kept only when a read follows a write, which is the
+    /// one thing that needs it.
+    written: BTreeMap<&'a [u8], usize>,
+    track: bool,
+}
+
+impl<'a> Plan<'a> {
+    fn record(&mut self, key: &'a [u8], event: WatchEvent) {
+        if self.track {
+            self.written.insert(key, self.events.len());
+        }
+        self.events.push(event);
     }
-    let stone = Version {
-        revision: next,
-        value: None,
-        create_revision: Revision::ZERO,
-        version: 0,
-        lease: None,
-        seq: seq_of(events),
-    };
-    events.push(stone.event(key, Some(prev)));
-    chain.push(stone);
-    Some(prev_kv)
+
+    /// The key as the transaction has left it so far.
+    fn read(&self, key: &[u8]) -> Option<KeyValue> {
+        match self.written.get(key) {
+            Some(&index) => {
+                let event = &self.events[index];
+                (event.kind == EventKind::Put).then(|| event.kv.clone())
+            }
+            None => self.state.current(key),
+        }
+    }
+
+    /// The first `limit` keys under `prefix`, as the transaction has
+    /// left them so far.
+    fn range(&self, prefix: &[u8], limit: u32) -> Vec<KeyValue> {
+        if self.written.is_empty() {
+            return self.state.scan(prefix, None, limit, |chain| chain.last()).0;
+        }
+        let Some(bounds) = key_bounds(prefix, None) else {
+            return Vec::new();
+        };
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        // The keys of the state and the keys the transaction changed,
+        // both in key order, merged; a changed key hides the state's.
+        let mut stored = self
+            .state
+            .keys
+            .range::<[u8], _>(as_range(&bounds))
+            .filter_map(|(key, chain)| latest_live(chain).map(|version| (key.as_slice(), version)))
+            .peekable();
+        let mut changed = self.written.range::<[u8], _>(as_range(&bounds)).peekable();
+        let mut found = Vec::new();
+        while found.len() < limit {
+            let take_stored = match (stored.peek(), changed.peek()) {
+                (None, None) => break,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some((stored_key, _)), Some((changed_key, _))) => {
+                    match (*stored_key).cmp(**changed_key) {
+                        core::cmp::Ordering::Less => true,
+                        core::cmp::Ordering::Greater => false,
+                        core::cmp::Ordering::Equal => {
+                            stored.next();
+                            false
+                        }
+                    }
+                }
+            };
+            if take_stored {
+                if let Some((key, version)) = stored.next() {
+                    found.push(version.kv(key));
+                }
+            } else if let Some((_, &index)) = changed.next() {
+                let event = &self.events[index];
+                if event.kind == EventKind::Put {
+                    found.push(event.kv.clone());
+                }
+            }
+        }
+        found
+    }
+
+    /// Plans one operation. A branch writes no key twice, which
+    /// validation has seen to, so what a write replaces is what the
+    /// state holds.
+    fn op(&mut self, op: &'a Op) -> OpResult {
+        let state = self.state;
+        match op {
+            Op::Put {
+                key,
+                value,
+                lease,
+                prev_kv,
+            } => {
+                let prev = state.current(key);
+                let (create_revision, version) = match &prev {
+                    Some(prev) => (prev.create_revision, prev.version.saturating_add(1)),
+                    None => (self.next, 1),
+                };
+                let kv = KeyValue {
+                    key: key.clone(),
+                    value: value.clone(),
+                    create_revision,
+                    mod_revision: self.next,
+                    version,
+                    lease: *lease,
+                };
+                let returned = if *prev_kv { prev.clone() } else { None };
+                self.record(
+                    key,
+                    WatchEvent {
+                        kind: EventKind::Put,
+                        kv,
+                        prev,
+                    },
+                );
+                OpResult::Put { prev: returned }
+            }
+            Op::Delete { key, prev_kv } => {
+                let mut prevs = Vec::new();
+                let mut deleted = 0;
+                if let Some(prev) = state.current(key) {
+                    deleted = 1;
+                    if *prev_kv {
+                        prevs.push(prev.clone());
+                    }
+                    self.record(key, WatchEvent::deleted(prev, self.next));
+                }
+                OpResult::Delete { deleted, prevs }
+            }
+            Op::DeletePrefix { prefix, prev_kv } => {
+                let mut prevs = Vec::new();
+                let mut deleted = 0;
+                if let Some(bounds) = key_bounds(prefix, None) {
+                    for (key, chain) in state.keys.range::<[u8], _>(as_range(&bounds)) {
+                        let Some(version) = latest_live(chain) else {
+                            continue;
+                        };
+                        let prev = version.kv(key);
+                        deleted += 1;
+                        if *prev_kv {
+                            prevs.push(prev.clone());
+                        }
+                        self.record(key, WatchEvent::deleted(prev, self.next));
+                    }
+                }
+                OpResult::Delete { deleted, prevs }
+            }
+            Op::Get { key } => OpResult::Get(self.read(key)),
+            Op::Range { prefix, limit } => OpResult::Range(self.range(prefix, *limit)),
+        }
+    }
 }
 
 impl MvccState {
@@ -336,6 +555,20 @@ impl MvccState {
     #[must_use]
     pub fn limits(&self) -> &StoreLimits {
         &self.limits
+    }
+
+    /// Changes the limits the store accepts from now on. What it
+    /// already holds stays, whether or not the new limits would have
+    /// let it in.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`StoreLimits::validate`] gives; the limits are then as
+    /// they were.
+    pub fn set_limits(&mut self, limits: StoreLimits) -> Result<()> {
+        limits.validate()?;
+        self.limits = limits;
+        Ok(())
     }
 
     /// The versions of `key` the store remembers, oldest first.
@@ -502,22 +735,20 @@ impl MvccState {
             .ok_or_else(|| StoreError::Backend("the revision counter is exhausted".into()))
     }
 
-    /// Runs a transaction. See the
+    /// Works out what a transaction would do, without doing it. See the
     /// [module documentation](self#transactions).
     ///
-    /// Returns the response and the events of what changed, in the
-    /// order the operations changed it. If anything changed, it all
-    /// carries the response's revision, which is the one after the
-    /// store's; otherwise there are no events and the revision is the
-    /// store's.
+    /// Returns the response the transaction gets and the record of its
+    /// changes. If it changes anything, the record's events carry the
+    /// response's revision, which is the one after the store's;
+    /// otherwise the record is empty and the revision is the store's.
     ///
     /// # Errors
     ///
     /// Whatever [`TxnRequest::validate`] gives against the store's
     /// limits, and [`StoreError::LeaseNotFound`] for a put, in the
-    /// branch taken, under a lease the store does not hold. Either way
-    /// nothing changes.
-    pub fn apply_txn(&mut self, req: &TxnRequest) -> Result<(TxnResponse, Vec<WatchEvent>)> {
+    /// branch taken, under a lease the store does not hold.
+    pub fn plan_txn(&self, req: &TxnRequest) -> Result<(TxnResponse, TxnRecord)> {
         req.validate(&self.limits)?;
         let succeeded = req
             .compares
@@ -538,113 +769,274 @@ impl MvccState {
                 }
             }
         }
-        let next = if ops.iter().any(Op::is_write) {
+        let first_write = ops.iter().position(Op::is_write);
+        let next = if first_write.is_some() {
             self.next_revision()?
         } else {
             self.revision
         };
-
-        let mut events = Vec::new();
-        let results = ops
-            .iter()
-            .map(|op| self.apply_op(op, next, &mut events))
-            .collect();
-        if !events.is_empty() {
-            self.revision = next;
-        }
+        let mut plan = Plan {
+            state: self,
+            next,
+            events: Vec::new(),
+            written: BTreeMap::new(),
+            track: first_write.is_some_and(|at| ops[at..].iter().any(|op| !op.is_write())),
+        };
+        let results = ops.iter().map(|op| plan.op(op)).collect();
+        let events = plan.events;
+        let revision = if events.is_empty() {
+            self.revision
+        } else {
+            next
+        };
         let response = TxnResponse {
             succeeded,
-            revision: self.revision,
+            revision,
             results,
         };
-        Ok((response, events))
+        let record = TxnRecord {
+            revision,
+            events,
+            lease_changes: Vec::new(),
+        };
+        Ok((response, record))
     }
 
-    fn apply_op(&mut self, op: &Op, next: Revision, events: &mut Vec<WatchEvent>) -> OpResult {
-        match op {
-            Op::Put {
-                key,
-                value,
-                lease,
-                prev_kv,
-            } => {
-                let prev = self.put(key, value, *lease, next, events);
-                OpResult::Put {
-                    prev: prev.filter(|_| *prev_kv),
+    /// Runs a transaction: [`plan_txn`](Self::plan_txn) and the
+    /// application of its record.
+    ///
+    /// Returns the response and the events of what changed, in the
+    /// order the operations changed it. If anything changed, it all
+    /// carries the response's revision, which is the one after the
+    /// store's; otherwise there are no events and the revision is the
+    /// store's.
+    ///
+    /// # Errors
+    ///
+    /// As [`plan_txn`](Self::plan_txn). A refused transaction changes
+    /// nothing.
+    pub fn apply_txn(&mut self, req: &TxnRequest) -> Result<(TxnResponse, Vec<WatchEvent>)> {
+        let (response, record) = self.plan_txn(req)?;
+        self.apply(&record);
+        Ok((response, record.events))
+    }
+
+    // -----------------------------------------------------------------
+    // Records
+    // -----------------------------------------------------------------
+
+    /// Applies a record that is known to follow from this state: one a
+    /// plan on this very state has just made, or one
+    /// [`check_record`](Self::check_record) has passed.
+    fn apply(&mut self, record: &TxnRecord) {
+        for change in &record.lease_changes {
+            match *change {
+                LeaseChange::Granted {
+                    id,
+                    ttl,
+                    expires_at,
+                } => {
+                    self.leases.insert(
+                        id,
+                        Lease {
+                            ttl,
+                            expires_at,
+                            keys: BTreeSet::new(),
+                        },
+                    );
+                    self.next_lease = self.next_lease.max(id.get().saturating_add(1));
                 }
-            }
-            Op::Delete { key, prev_kv } => {
-                let prev = self
-                    .keys
-                    .get_mut(key.as_slice())
-                    .and_then(|chain| tombstone(chain, key, &mut self.leases, next, events));
-                OpResult::Delete {
-                    deleted: u64::from(prev.is_some()),
-                    prevs: prev.filter(|_| *prev_kv).into_iter().collect(),
-                }
-            }
-            Op::DeletePrefix { prefix, prev_kv } => {
-                let mut deleted = 0;
-                let mut prevs = Vec::new();
-                if let Some(bounds) = key_bounds(prefix, None) {
-                    for (key, chain) in self.keys.range_mut::<[u8], _>(as_range(&bounds)) {
-                        if let Some(prev) = tombstone(chain, key, &mut self.leases, next, events) {
-                            deleted += 1;
-                            if *prev_kv {
-                                prevs.push(prev);
-                            }
-                        }
+                LeaseChange::KeptAlive { id, expires_at } => {
+                    if let Some(lease) = self.leases.get_mut(&id) {
+                        lease.expires_at = expires_at;
                     }
                 }
-                OpResult::Delete { deleted, prevs }
+                // After the events, which take the lease's keys from it.
+                LeaseChange::Ended { .. } => {}
             }
-            Op::Get { key } => OpResult::Get(self.current(key)),
-            Op::Range { prefix, limit } => {
-                OpResult::Range(self.scan(prefix, None, *limit, |chain| chain.last()).0)
+        }
+        for (seq, event) in (0u64..).zip(&record.events) {
+            let key = event.key();
+            if !self.keys.contains_key(key) {
+                self.keys.insert(key.to_vec(), Vec::new());
             }
+            let Some(chain) = self.keys.get_mut(key) else {
+                continue;
+            };
+            let (value, lease) = match event.kind {
+                EventKind::Put => (Some(Arc::from(event.kv.value.as_slice())), event.kv.lease),
+                EventKind::Delete => (None, None),
+            };
+            let old_lease = latest_live(chain).and_then(|version| version.lease);
+            if old_lease != lease {
+                if let Some(old) = old_lease.and_then(|id| self.leases.get_mut(&id)) {
+                    old.keys.remove(key);
+                }
+                if let Some(new) = lease.and_then(|id| self.leases.get_mut(&id)) {
+                    new.keys.insert(key.to_vec());
+                }
+            }
+            chain.push(Version {
+                revision: record.revision,
+                value,
+                create_revision: event.kv.create_revision,
+                version: event.kv.version,
+                lease,
+                seq,
+            });
+        }
+        if record.advances() {
+            self.revision = record.revision;
+        }
+        for id in record.ended() {
+            self.leases.remove(&id);
         }
     }
 
-    /// Puts `value` under `key` at `next`. Returns what the key held.
-    fn put(
-        &mut self,
-        key: &[u8],
-        value: &[u8],
-        lease: Option<LeaseId>,
-        next: Revision,
-        events: &mut Vec<WatchEvent>,
-    ) -> Option<KeyValue> {
-        if !self.keys.contains_key(key) {
-            self.keys.insert(key.to_vec(), Vec::new());
-        }
-        let chain = self.keys.get_mut(key)?;
-        let prev = latest_live(chain);
-        let (create_revision, version) = match prev {
-            Some(prev) => (prev.create_revision, prev.version.saturating_add(1)),
-            None => (next, 1),
+    /// Checks that `record` follows from this state: that it is what
+    /// some step on exactly this state would have recorded, as far as a
+    /// record can show.
+    ///
+    /// * Its revision is the next one if it has events, and the
+    ///   store's if it has none.
+    /// * No key has two events. Each event's `prev` is the key as the
+    ///   store holds it; a put continues the key's version count or
+    ///   starts it anew, at the record's revision and under a lease the
+    ///   store holds; a delete is of a key that exists.
+    /// * A granted lease has the next ID; a lease kept alive or ended
+    ///   is held; a lease that ends holds no key the events leave
+    ///   alone.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Backend`] saying what does not follow.
+    pub fn check_record(&self, record: &TxnRecord) -> Result<()> {
+        let refuse = |why: String| {
+            Err(StoreError::Backend(format!(
+                "a record of revision {} does not follow the state at revision {}: {why}",
+                record.revision, self.revision
+            )))
         };
-        let old_lease = prev.and_then(|prev| prev.lease);
-        if old_lease != lease {
-            if let Some(old) = old_lease.and_then(|id| self.leases.get_mut(&id)) {
-                old.keys.remove(key);
-            }
-            if let Some(new) = lease.and_then(|id| self.leases.get_mut(&id)) {
-                new.keys.insert(key.to_vec());
+        let expected = if record.advances() {
+            self.revision.checked_next()
+        } else {
+            Some(self.revision)
+        };
+        if expected != Some(record.revision) {
+            return refuse(match expected {
+                Some(expected) => format!("its revision should be {expected}"),
+                None => "the revision counter is exhausted".to_owned(),
+            });
+        }
+
+        let mut granted = BTreeSet::new();
+        let mut ended = BTreeSet::new();
+        let mut next_lease = self.next_lease;
+        for change in &record.lease_changes {
+            match *change {
+                LeaseChange::Granted { id, ttl, .. } => {
+                    if id.get() != next_lease || ttl == DurationMs::ZERO {
+                        return refuse(format!(
+                            "it grants lease {id} where lease {next_lease} is next, or with no ttl"
+                        ));
+                    }
+                    next_lease = match next_lease.checked_add(1) {
+                        Some(next) => next,
+                        None => return refuse("lease IDs are exhausted".to_owned()),
+                    };
+                    granted.insert(id);
+                }
+                LeaseChange::KeptAlive { id, .. } => {
+                    let held = self.leases.contains_key(&id) || granted.contains(&id);
+                    if !held || ended.contains(&id) {
+                        return refuse(format!("it keeps alive lease {id}, which is not held"));
+                    }
+                }
+                LeaseChange::Ended { id } => {
+                    if !self.leases.contains_key(&id) || !ended.insert(id) {
+                        return refuse(format!("it ends lease {id}, which is not held"));
+                    }
+                }
             }
         }
-        let written = Version {
-            revision: next,
-            value: Some(Arc::from(value)),
-            create_revision,
-            version,
-            lease,
-            seq: seq_of(events),
-        };
-        let event = written.event(key, prev);
-        let prev_kv = event.prev.clone();
-        events.push(event);
-        chain.push(written);
-        prev_kv
+
+        let mut touched: BTreeSet<&[u8]> = BTreeSet::new();
+        for event in &record.events {
+            let key = event.key();
+            let name = show_key(key);
+            if key.is_empty() || !touched.insert(key) {
+                return refuse(format!("the key {name} is empty or changed twice"));
+            }
+            let current = self.keys.get(key).and_then(|chain| latest_live(chain));
+            let prev_matches = match (&event.prev, current) {
+                (None, None) => true,
+                (Some(prev), Some(version)) => prev.key == key && same(version, prev),
+                _ => false,
+            };
+            if !prev_matches {
+                return refuse(format!(
+                    "{name} is not as the record found it: the record is out of place, or one                      before it is missing"
+                ));
+            }
+            let kv = &event.kv;
+            let well_formed = match event.kind {
+                EventKind::Put => {
+                    let (create_revision, version) = match current {
+                        Some(version) => {
+                            (version.create_revision, version.version.saturating_add(1))
+                        }
+                        None => (record.revision, 1),
+                    };
+                    let lease_held = kv.lease.is_none_or(|id| {
+                        (self.leases.contains_key(&id) || granted.contains(&id))
+                            && !ended.contains(&id)
+                    });
+                    kv.mod_revision == record.revision
+                        && kv.create_revision == create_revision
+                        && kv.version == version
+                        && lease_held
+                }
+                EventKind::Delete => {
+                    current.is_some()
+                        && kv.value.is_empty()
+                        && kv.mod_revision == record.revision
+                        && kv.create_revision == Revision::ZERO
+                        && kv.version == 0
+                        && kv.lease.is_none()
+                }
+            };
+            if !well_formed {
+                return refuse(format!("the change to {name} is malformed"));
+            }
+        }
+        for id in &ended {
+            let left = self.leases.get(id).and_then(|lease| {
+                lease
+                    .keys
+                    .iter()
+                    .find(|key| !touched.contains(key.as_slice()))
+            });
+            if let Some(key) = left {
+                return refuse(format!(
+                    "it ends lease {id} and leaves its key {} alone",
+                    show_key(key)
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies a record, having checked that it follows from this
+    /// state. All of it or none.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_record`](Self::check_record); the state is then as it
+    /// was.
+    pub fn apply_record(&mut self, record: &TxnRecord) -> Result<()> {
+        self.check_record(record)?;
+        self.apply(record);
+        Ok(())
     }
 
     // -----------------------------------------------------------------
@@ -756,15 +1148,19 @@ impl MvccState {
     // Leases
     // -----------------------------------------------------------------
 
-    /// Grants a lease of `ttl`, expiring at `now + ttl`. Does not change
-    /// the revision.
+    /// Works out the grant of a lease of `ttl`, expiring at `now + ttl`:
+    /// its ID and the record that grants it.
     ///
     /// # Errors
     ///
     /// [`StoreError::InvalidArgument`] for a `ttl` of zero or an expiry
     /// past the end of time; [`StoreError::Backend`] once lease IDs run
     /// out.
-    pub fn lease_grant(&mut self, ttl: DurationMs, now: Timestamp) -> Result<LeaseId> {
+    pub fn plan_lease_grant(
+        &self,
+        ttl: DurationMs,
+        now: Timestamp,
+    ) -> Result<(LeaseId, TxnRecord)> {
         if ttl == DurationMs::ZERO {
             return Err(StoreError::InvalidArgument(
                 "a lease's ttl must be above zero".into(),
@@ -777,24 +1173,32 @@ impl MvccState {
                 now.as_millis()
             ))
         })?;
+        if self.next_lease == u64::MAX {
+            return Err(StoreError::Backend("lease IDs are exhausted".into()));
+        }
         let id = LeaseId::new(self.next_lease);
-        self.next_lease = self
-            .next_lease
-            .checked_add(1)
-            .ok_or_else(|| StoreError::Backend("lease IDs are exhausted".into()))?;
-        self.leases.insert(
+        let change = LeaseChange::Granted {
             id,
-            Lease {
-                ttl,
-                expires_at,
-                keys: BTreeSet::new(),
-            },
-        );
+            ttl,
+            expires_at,
+        };
+        Ok((id, self.lease_record(vec![change])))
+    }
+
+    /// Grants a lease of `ttl`, expiring at `now + ttl`. Does not change
+    /// the revision.
+    ///
+    /// # Errors
+    ///
+    /// As [`plan_lease_grant`](Self::plan_lease_grant).
+    pub fn lease_grant(&mut self, ttl: DurationMs, now: Timestamp) -> Result<LeaseId> {
+        let (id, record) = self.plan_lease_grant(ttl, now)?;
+        self.apply(&record);
         Ok(id)
     }
 
-    /// Keeps lease `id` alive: it now expires at `now + ttl`. Returns the
-    /// new expiry.
+    /// Works out keeping lease `id` alive as of `now`: its new expiry,
+    /// `now + ttl`, and the record that sets it.
     ///
     /// # Errors
     ///
@@ -803,16 +1207,46 @@ impl MvccState {
     /// out is not revived, whether or not it has been expired yet.
     /// [`StoreError::InvalidArgument`] if the new expiry is past the end
     /// of time.
-    pub fn lease_keepalive(&mut self, id: LeaseId, now: Timestamp) -> Result<Timestamp> {
+    pub fn plan_lease_keepalive(
+        &self,
+        id: LeaseId,
+        now: Timestamp,
+    ) -> Result<(Timestamp, TxnRecord)> {
         let lease = self
             .leases
-            .get_mut(&id)
+            .get(&id)
             .filter(|lease| lease.expires_at > now)
             .ok_or(StoreError::LeaseNotFound(id))?;
-        lease.expires_at = now.checked_add(lease.ttl).ok_or_else(|| {
+        let expires_at = now.checked_add(lease.ttl).ok_or_else(|| {
             StoreError::InvalidArgument(format!("lease {id} would expire past the end of time"))
         })?;
-        Ok(lease.expires_at)
+        let change = LeaseChange::KeptAlive { id, expires_at };
+        Ok((expires_at, self.lease_record(vec![change])))
+    }
+
+    /// Keeps lease `id` alive: it now expires at `now + ttl`. Returns the
+    /// new expiry.
+    ///
+    /// # Errors
+    ///
+    /// As [`plan_lease_keepalive`](Self::plan_lease_keepalive).
+    pub fn lease_keepalive(&mut self, id: LeaseId, now: Timestamp) -> Result<Timestamp> {
+        let (expires_at, record) = self.plan_lease_keepalive(id, now)?;
+        self.apply(&record);
+        Ok(expires_at)
+    }
+
+    /// Works out the end of lease `id`: the record that deletes its
+    /// keys, in key order, at one revision, and ends it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::LeaseNotFound`] if the store does not hold it.
+    pub fn plan_lease_revoke(&self, id: LeaseId) -> Result<TxnRecord> {
+        if !self.leases.contains_key(&id) {
+            return Err(StoreError::LeaseNotFound(id));
+        }
+        self.plan_end(&[id])
     }
 
     /// Ends lease `id` and deletes its keys, at one revision. Returns the
@@ -821,12 +1255,28 @@ impl MvccState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::LeaseNotFound`] if the store does not hold it.
+    /// As [`plan_lease_revoke`](Self::plan_lease_revoke).
     pub fn lease_revoke(&mut self, id: LeaseId) -> Result<(Revision, Vec<WatchEvent>)> {
-        if !self.leases.contains_key(&id) {
-            return Err(StoreError::LeaseNotFound(id));
-        }
-        self.end_leases(&[id])
+        let record = self.plan_lease_revoke(id)?;
+        self.apply(&record);
+        Ok((record.revision, record.events))
+    }
+
+    /// Works out the expiry of every lease whose expiry is at or before
+    /// `now`: the record that ends them, in ID order, and deletes all
+    /// their keys at one revision. Empty if no lease is due.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Backend`] if the revision counter is exhausted.
+    pub fn plan_expire(&self, now: Timestamp) -> Result<TxnRecord> {
+        let due: Vec<LeaseId> = self
+            .leases
+            .iter()
+            .filter(|(_, lease)| lease.expires_at <= now)
+            .map(|(id, _)| *id)
+            .collect();
+        self.plan_end(&due)
     }
 
     /// Ends every lease whose expiry is at or before `now`, in ID order,
@@ -834,48 +1284,51 @@ impl MvccState {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Backend`] if the revision counter is exhausted.
+    /// As [`plan_expire`](Self::plan_expire).
     pub fn expire(&mut self, now: Timestamp) -> Result<LeaseExpiry> {
-        let expired: Vec<LeaseId> = self
-            .leases
-            .iter()
-            .filter(|(_, lease)| lease.expires_at <= now)
-            .map(|(id, _)| *id)
-            .collect();
-        let (revision, events) = self.end_leases(&expired)?;
+        let record = self.plan_expire(now)?;
+        self.apply(&record);
         Ok(LeaseExpiry {
-            expired,
-            revision,
-            events,
+            expired: record.ended().collect(),
+            revision: record.revision,
+            events: record.events,
         })
     }
 
-    fn end_leases(&mut self, ids: &[LeaseId]) -> Result<(Revision, Vec<WatchEvent>)> {
-        let holds_keys = ids.iter().any(|id| {
-            self.leases
-                .get(id)
-                .is_some_and(|lease| !lease.keys.is_empty())
-        });
-        let next = if holds_keys {
-            self.next_revision()?
-        } else {
+    /// A record of lease changes alone, which leave the revision be.
+    fn lease_record(&self, lease_changes: Vec<LeaseChange>) -> TxnRecord {
+        TxnRecord {
+            revision: self.revision,
+            events: Vec::new(),
+            lease_changes,
+        }
+    }
+
+    /// The record that ends the leases `ids`, which the store holds, in
+    /// that order.
+    fn plan_end(&self, ids: &[LeaseId]) -> Result<TxnRecord> {
+        let held: Vec<(&[u8], &Version)> = ids
+            .iter()
+            .filter_map(|id| self.leases.get(id))
+            .flat_map(|lease| &lease.keys)
+            .filter_map(|key| {
+                let version = self.keys.get(key).and_then(|chain| latest_live(chain))?;
+                Some((key.as_slice(), version))
+            })
+            .collect();
+        let revision = if held.is_empty() {
             self.revision
+        } else {
+            self.next_revision()?
         };
-        let mut events = Vec::new();
-        for id in ids {
-            let Some(lease) = self.leases.remove(id) else {
-                continue;
-            };
-            for key in lease.keys {
-                if let Some(chain) = self.keys.get_mut(&key) {
-                    tombstone(chain, &key, &mut self.leases, next, &mut events);
-                }
-            }
-        }
-        if !events.is_empty() {
-            self.revision = next;
-        }
-        Ok((self.revision, events))
+        Ok(TxnRecord {
+            revision,
+            events: held
+                .into_iter()
+                .map(|(key, version)| WatchEvent::deleted(version.kv(key), revision))
+                .collect(),
+            lease_changes: ids.iter().map(|&id| LeaseChange::Ended { id }).collect(),
+        })
     }
 
     // -----------------------------------------------------------------
@@ -1878,6 +2331,535 @@ mod tests {
         assert_eq!(value(&state, b"m", None).as_deref(), Some(&b"1"[..]));
         assert_eq!(state.history(rev(2)).unwrap(), [(rev(2), expiry.events)]);
         sound(&state);
+    }
+
+    // -----------------------------------------------------------------
+    // Plans and records
+    // -----------------------------------------------------------------
+
+    /// Lease 1 granted; `a` = 1 at revision 1; `b` = 2 under lease 1 at
+    /// revision 2.
+    fn small_state() -> MvccState {
+        let mut state = MvccState::default();
+        let lease = state.lease_grant(ms(100), ts(0)).unwrap();
+        put(&mut state, b"a", b"1");
+        run(&mut state, [Op::put_leased(b"b", b"2", lease)]);
+        state
+    }
+
+    #[test]
+    fn a_plan_changes_nothing_and_its_record_does_what_the_call_does() {
+        let mut state = busy_state();
+        let before = state.clone();
+        let txn = TxnRequest::when([Compare::exists(b"a")])
+            .then([
+                Op::put(b"a", b"x").with_prev_kv(),
+                Op::delete(b"c"),
+                Op::get(b"a"),
+                Op::range(b"", 10),
+            ])
+            .otherwise([Op::put(b"never", b"x")]);
+        let (response, record) = state.plan_txn(&txn).unwrap();
+        assert_eq!(state, before, "a plan changed the state");
+        assert!(record.advances() && !record.is_empty());
+        assert_eq!(record.revision, response.revision);
+        assert_eq!(record.revision, state.revision().checked_next().unwrap());
+        assert!(record.lease_changes.is_empty());
+
+        let mut by_record = state.clone();
+        by_record.apply_record(&record).unwrap();
+        let (direct, events) = state.apply_txn(&txn).unwrap();
+        assert_eq!((direct, &events), (response, &record.events));
+        assert_eq!(by_record, state);
+        assert_eq!(
+            by_record.snapshot_bytes().unwrap(),
+            state.snapshot_bytes().unwrap()
+        );
+
+        // A transaction that changes nothing plans an empty record, at
+        // the revision the store is at.
+        let quiet = TxnRequest::when([]).then([Op::get(b"a"), Op::delete(b"zz")]);
+        let (response, record) = state.plan_txn(&quiet).unwrap();
+        assert!(record.is_empty() && !record.advances());
+        assert_eq!(
+            (response.revision, record.revision),
+            (state.revision(), state.revision())
+        );
+        // A refused one plans nothing.
+        let unknown = TxnRequest::when([]).then([Op::put_leased(b"k", b"v", LeaseId::new(99))]);
+        assert_eq!(
+            state.plan_txn(&unknown).map(|_| ()),
+            Err(StoreError::LeaseNotFound(LeaseId::new(99)))
+        );
+
+        // Leases plan the same way.
+        let before = state.clone();
+        let (id, grant) = state.plan_lease_grant(ms(10), ts(5)).unwrap();
+        let (expiry, keepalive) = state.plan_lease_keepalive(LeaseId::new(1), ts(5)).unwrap();
+        let revoke = state.plan_lease_revoke(LeaseId::new(1)).unwrap();
+        let expire = state.plan_expire(ts(1_000)).unwrap();
+        assert_eq!(state, before);
+        assert_eq!((id, expiry), (state.next_lease(), ts(105)));
+        assert_eq!(
+            grant.lease_changes,
+            [LeaseChange::Granted {
+                id,
+                ttl: ms(10),
+                expires_at: ts(15)
+            }]
+        );
+        assert_eq!(
+            keepalive.lease_changes,
+            [LeaseChange::KeptAlive {
+                id: LeaseId::new(1),
+                expires_at: ts(105)
+            }]
+        );
+        // Lease 1 holds `b`: ending it deletes `b`, at a new revision.
+        for record in [&revoke, &expire] {
+            assert_eq!(record.events.len(), 1);
+            assert_eq!(record.events[0].key(), b"b");
+            assert_eq!(record.revision, state.revision().checked_next().unwrap());
+        }
+        assert_eq!(revoke.ended().collect::<Vec<_>>(), [LeaseId::new(1)]);
+        assert_eq!(
+            expire.ended().collect::<Vec<_>>(),
+            [LeaseId::new(1), LeaseId::new(2)]
+        );
+        assert!(!grant.advances() && !keepalive.advances());
+        assert!(state.plan_expire(ts(0)).unwrap().is_empty());
+        assert!(state.plan_lease_revoke(LeaseId::new(9)).is_err());
+        assert!(state.plan_lease_keepalive(LeaseId::new(9), ts(0)).is_err());
+        assert!(state.plan_lease_grant(DurationMs::ZERO, ts(0)).is_err());
+    }
+
+    #[test]
+    fn the_records_of_a_run_rebuild_its_state_byte_for_byte() {
+        let mut state = MvccState::default();
+        let mut records: Vec<TxnRecord> = Vec::new();
+        let mut log = |state: &mut MvccState, record: TxnRecord| {
+            state.apply_record(&record).unwrap();
+            records.push(record);
+        };
+        let txn = |state: &MvccState, ops: Vec<Op>| {
+            state.plan_txn(&TxnRequest::when([]).then(ops)).unwrap().1
+        };
+        let record = state.plan_lease_grant(ms(50), ts(0)).unwrap().1;
+        log(&mut state, record);
+        let record = state.plan_lease_grant(ms(500), ts(0)).unwrap().1;
+        log(&mut state, record);
+        let (one, two) = (LeaseId::new(1), LeaseId::new(2));
+        let record = txn(
+            &state,
+            vec![Op::put(b"a", b"1"), Op::put_leased(b"b", b"1", one)],
+        );
+        log(&mut state, record);
+        let record = txn(
+            &state,
+            vec![Op::put_leased(b"c", b"1", two), Op::put(b"a", b"2")],
+        );
+        log(&mut state, record);
+        let record = state.plan_lease_keepalive(two, ts(40)).unwrap().1;
+        log(&mut state, record);
+        let record = txn(
+            &state,
+            vec![Op::delete_prefix(b"a"), Op::put_leased(b"d", b"", one)],
+        );
+        log(&mut state, record);
+        let record = state.plan_expire(ts(50)).unwrap();
+        log(&mut state, record);
+        let record = txn(
+            &state,
+            vec![Op::put(b"a", b"again"), Op::put(b"c", b"free")],
+        );
+        log(&mut state, record);
+        let record = state.plan_lease_revoke(two).unwrap();
+        log(&mut state, record);
+        sound(&state);
+        assert_eq!(state.revision(), rev(5));
+        assert_eq!(records.len(), 9);
+
+        let mut rebuilt = MvccState::default();
+        for record in &records {
+            rebuilt.apply_record(record).unwrap();
+        }
+        assert_eq!(rebuilt, state);
+        assert_eq!(
+            rebuilt.snapshot_bytes().unwrap(),
+            state.snapshot_bytes().unwrap()
+        );
+        assert_eq!(
+            rebuilt.history(rev(1)).unwrap(),
+            state.history(rev(1)).unwrap()
+        );
+
+        // With a record left out, the rest do not all apply, if the
+        // record changed a key or granted a lease: what follows builds
+        // on it. A record that only moves a lease's expiry, or ends a
+        // lease that holds nothing, leaves no trace in what follows;
+        // a backend that logs such records must count them itself.
+        let traceless = [4, 8];
+        for skipped in 0..records.len() {
+            let mut partial = MvccState::default();
+            let refused = records
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != skipped)
+                .any(|(_, record)| partial.apply_record(record).is_err());
+            assert_eq!(
+                refused,
+                !traceless.contains(&skipped),
+                "record {skipped} left out: {:?}",
+                records[skipped]
+            );
+            assert_eq!(
+                traceless.contains(&skipped),
+                !records[skipped].advances()
+                    && !matches!(
+                        records[skipped].lease_changes[0],
+                        LeaseChange::Granted { .. }
+                    )
+            );
+        }
+        // Nor does a record apply twice, unless doing so is harmless:
+        // keeping a lease alive until the same time, again.
+        let mut twice = MvccState::default();
+        for record in &records {
+            twice.apply_record(record).unwrap();
+            let before = twice.clone();
+            let harmless = matches!(
+                record.lease_changes.as_slice(),
+                [LeaseChange::KeptAlive { .. }]
+            );
+            assert_eq!(
+                twice.apply_record(record).is_ok(),
+                harmless,
+                "{record:?} applied twice"
+            );
+            assert_eq!(twice, before);
+        }
+    }
+
+    /// Every way a record can fail to follow from the state: each is
+    /// refused, says why, and leaves the state as it was.
+    #[test]
+    fn a_record_that_does_not_follow_is_refused_whole() {
+        let state = small_state();
+        let valid = state
+            .plan_txn(&TxnRequest::when([]).then([Op::put(b"a", b"3")]))
+            .unwrap()
+            .1;
+        let ending = state.plan_lease_revoke(LeaseId::new(1)).unwrap();
+        let put_c = WatchEvent {
+            kind: EventKind::Put,
+            kv: KeyValue {
+                key: b"c".to_vec(),
+                value: b"3".to_vec(),
+                create_revision: rev(3),
+                mod_revision: rev(3),
+                version: 1,
+                lease: None,
+            },
+            prev: None,
+        };
+        fn stray(key: &[u8]) -> KeyValue {
+            KeyValue {
+                key: key.to_vec(),
+                value: b"x".to_vec(),
+                create_revision: rev(1),
+                mod_revision: rev(1),
+                version: 1,
+                lease: None,
+            }
+        }
+
+        type Break = Box<dyn Fn(&mut TxnRecord)>;
+        let cases: Vec<(&str, &TxnRecord, Break)> = vec![
+            (
+                "its revision should be 3",
+                &valid,
+                Box::new(|r| r.revision = rev(4)),
+            ),
+            (
+                "its revision should be 3",
+                &valid,
+                Box::new(|r| r.revision = rev(2)),
+            ),
+            (
+                "its revision should be 2",
+                &valid,
+                Box::new(|r| r.events.clear()),
+            ),
+            (
+                "is not as the record found it",
+                &valid,
+                Box::new(|r| r.events[0].prev.as_mut().unwrap().value = b"9".to_vec()),
+            ),
+            (
+                "is not as the record found it",
+                &valid,
+                Box::new(|r| r.events[0].prev.as_mut().unwrap().mod_revision = rev(2)),
+            ),
+            (
+                "is not as the record found it",
+                &valid,
+                Box::new(|r| r.events[0].prev = None),
+            ),
+            (
+                "is not as the record found it",
+                &valid,
+                Box::new(move |r| {
+                    r.events[0] = WatchEvent {
+                        prev: Some(stray(b"c")),
+                        ..put_c.clone()
+                    };
+                }),
+            ),
+            (
+                "is not as the record found it",
+                &valid,
+                // The `prev` of another key.
+                Box::new(|r| r.events[0].prev.as_mut().unwrap().key = b"b".to_vec()),
+            ),
+            (
+                "is empty or changed twice",
+                &valid,
+                Box::new(|r| r.events.push(r.events[0].clone())),
+            ),
+            (
+                "is empty or changed twice",
+                &valid,
+                Box::new(|r| {
+                    r.events[0].kv.key.clear();
+                    r.events[0].prev = None;
+                }),
+            ),
+            (
+                "the change to \"a\" is malformed",
+                &valid,
+                Box::new(|r| r.events[0].kv.version = 7),
+            ),
+            (
+                "the change to \"a\" is malformed",
+                &valid,
+                Box::new(|r| r.events[0].kv.create_revision = rev(3)),
+            ),
+            (
+                "the change to \"a\" is malformed",
+                &valid,
+                Box::new(|r| r.events[0].kv.mod_revision = rev(2)),
+            ),
+            (
+                "the change to \"a\" is malformed",
+                &valid,
+                Box::new(|r| r.events[0].kv.lease = Some(LeaseId::new(9))),
+            ),
+            (
+                "the change to \"a\" is malformed",
+                &valid,
+                // A delete that still carries a value.
+                Box::new(|r| r.events[0].kind = EventKind::Delete),
+            ),
+            (
+                "the change to \"zz\" is malformed",
+                &valid,
+                // A delete of a key that is not there.
+                Box::new(|r| {
+                    r.events[0] = WatchEvent::deleted(stray(b"zz"), rev(3));
+                    r.events[0].prev = None;
+                }),
+            ),
+            (
+                "it grants lease 5 where lease 2 is next",
+                &valid,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::Granted {
+                        id: LeaseId::new(5),
+                        ttl: ms(1),
+                        expires_at: ts(1),
+                    });
+                }),
+            ),
+            (
+                "or with no ttl",
+                &valid,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::Granted {
+                        id: LeaseId::new(2),
+                        ttl: DurationMs::ZERO,
+                        expires_at: ts(1),
+                    });
+                }),
+            ),
+            (
+                "it keeps alive lease 9, which is not held",
+                &valid,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::KeptAlive {
+                        id: LeaseId::new(9),
+                        expires_at: ts(1),
+                    });
+                }),
+            ),
+            (
+                "it ends lease 9, which is not held",
+                &valid,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::Ended {
+                        id: LeaseId::new(9),
+                    })
+                }),
+            ),
+            (
+                "it ends lease 1 and leaves its key \"b\" alone",
+                &valid,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::Ended {
+                        id: LeaseId::new(1),
+                    })
+                }),
+            ),
+            (
+                "it ends lease 1, which is not held",
+                &ending,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::Ended {
+                        id: LeaseId::new(1),
+                    })
+                }),
+            ),
+            (
+                "it keeps alive lease 1, which is not held",
+                &ending,
+                Box::new(|r| {
+                    r.lease_changes.push(LeaseChange::KeptAlive {
+                        id: LeaseId::new(1),
+                        expires_at: ts(1),
+                    });
+                }),
+            ),
+        ];
+        let count = cases.len();
+        for (why, base, break_it) in cases {
+            let mut record = base.clone();
+            break_it(&mut record);
+            let mut target = state.clone();
+            match target.apply_record(&record) {
+                Err(StoreError::Backend(text)) => {
+                    assert!(text.contains(why), "expected `{why}` in: {text}");
+                    assert!(text.starts_with("a record of revision "), "{text}");
+                }
+                other => panic!("`{why}`: {other:?}"),
+            }
+            assert_eq!(target, state, "`{why}`: a refused record changed the state");
+            assert!(state.check_record(&record).is_err());
+        }
+        assert_eq!(count, 23);
+
+        // Unbroken, both apply; and a put may be under a lease the same
+        // record grants.
+        for record in [&valid, &ending] {
+            let mut target = state.clone();
+            target.apply_record(record).unwrap();
+            sound(&target);
+        }
+        let mut record = valid.clone();
+        record.lease_changes.push(LeaseChange::Granted {
+            id: LeaseId::new(2),
+            ttl: ms(10),
+            expires_at: ts(10),
+        });
+        record.events[0].kv.lease = Some(LeaseId::new(2));
+        let mut target = state.clone();
+        target.apply_record(&record).unwrap();
+        sound(&target);
+        assert_eq!(target.lease(LeaseId::new(2)).unwrap().keys.len(), 1);
+    }
+
+    /// The bytes of a record, as a persistent backend writes them to
+    /// its log. A change here is a change of the format on disk.
+    #[test]
+    fn the_encoding_of_a_record_is_pinned() {
+        let record = TxnRecord {
+            revision: rev(3),
+            events: vec![
+                WatchEvent {
+                    kind: EventKind::Put,
+                    kv: KeyValue {
+                        key: b"k".to_vec(),
+                        value: b"v".to_vec(),
+                        create_revision: rev(3),
+                        mod_revision: rev(3),
+                        version: 1,
+                        lease: Some(LeaseId::new(2)),
+                    },
+                    prev: None,
+                },
+                WatchEvent::deleted(
+                    KeyValue {
+                        key: b"d".to_vec(),
+                        value: b"x".to_vec(),
+                        create_revision: rev(1),
+                        mod_revision: rev(2),
+                        version: 2,
+                        lease: None,
+                    },
+                    rev(3),
+                ),
+            ],
+            lease_changes: vec![
+                LeaseChange::Granted {
+                    id: LeaseId::new(2),
+                    ttl: ms(50),
+                    expires_at: ts(60),
+                },
+                LeaseChange::KeptAlive {
+                    id: LeaseId::new(2),
+                    expires_at: ts(70),
+                },
+                LeaseChange::Ended {
+                    id: LeaseId::new(1),
+                },
+            ],
+        };
+        #[rustfmt::skip]
+        let expected: Vec<u8> = vec![
+            2, 0, 1,                         // postcard, schema version 1
+            3,                               // revision
+            2,                               // two events
+            0,                               //   put
+            1, b'k', 1, b'v', 3, 3, 1, 1, 2, //     kv, under lease 2
+            0,                               //     no prev
+            1,                               //   delete
+            1, b'd', 0, 0, 3, 0, 0,          //     kv of a deleted key
+            1, 1, b'd', 1, b'x', 1, 2, 2, 0, //     prev
+            3,                               // three lease changes
+            0, 2, 50, 60,                    //   granted
+            1, 2, 70,                        //   kept alive
+            2, 1,                            //   ended
+        ];
+        assert_eq!(PostcardCodec.encode(&record, SCHEMA_V1).unwrap(), expected);
+        assert_eq!(
+            PostcardCodec
+                .decode_as::<TxnRecord>(&expected, SCHEMA_V1)
+                .unwrap(),
+            record
+        );
+        assert_eq!(
+            serde_json::to_string(&record.lease_changes).unwrap(),
+            concat!(
+                r#"[{"granted":{"id":2,"ttl":50,"expires_at":60}},"#,
+                r#"{"kept-alive":{"id":2,"expires_at":70}},{"ended":{"id":1}}]"#
+            )
+        );
+        assert_eq!(
+            TxnRecord::default(),
+            TxnRecord {
+                revision: rev(0),
+                events: vec![],
+                lease_changes: vec![]
+            }
+        );
     }
 
     // -----------------------------------------------------------------

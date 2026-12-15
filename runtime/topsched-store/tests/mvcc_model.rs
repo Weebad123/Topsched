@@ -20,6 +20,12 @@
 //!   live;
 //! * `MvccState::check`, which must find nothing.
 //!
+//! Beside them runs a replica: a second `MvccState` that is handed only
+//! the record of each step, as a store that recovers from its log is.
+//! Every step is first planned, then done; the plan must be what was
+//! done, and after every step the replica must be the very state the
+//! real one is.
+//!
 //! Every comparison counts. The test prints the counts, asserts that
 //! the disagreements are zero, and asserts that the workloads reached
 //! every corner they are meant to reach.
@@ -31,7 +37,7 @@ use topsched_model::ids::{DurationMs, Timestamp};
 use topsched_store::txn::{CmpOp, Compare, CompareTarget, Op, OpResult, TxnRequest, TxnResponse};
 use topsched_store::watch::{EventKind, WatchEvent};
 use topsched_store::{
-    KeyValue, LeaseId, MvccState, RangePage, Result, Revision, StoreError, StoreLimits,
+    KeyValue, LeaseId, MvccState, RangePage, Result, Revision, StoreError, StoreLimits, TxnRecord,
 };
 
 // ---------------------------------------------------------------------
@@ -507,6 +513,10 @@ impl Tally {
 /// The two stores, the events the real one returned live, and time.
 struct Run {
     real: MvccState,
+    /// A second `MvccState` that is never asked to do anything: it is
+    /// only handed the record of each step, as a store that recovers
+    /// from its log is. It must stay the very state `real` is.
+    replica: MvccState,
     model: Model,
     live: BTreeMap<Revision, Vec<WatchEvent>>,
     now: u64,
@@ -526,6 +536,14 @@ impl Run {
         self.model.leases.keys().copied().collect()
     }
 
+    /// Hands the replica the record a plan made, if the plan succeeded.
+    fn replicate<T>(&mut self, planned: &Result<(T, TxnRecord)>, tally: &mut Tally) {
+        if let Ok((_, record)) = planned {
+            let applied = self.replica.apply_record(record);
+            tally.compare("record applied to the replica", &applied, &Ok(()));
+        }
+    }
+
     fn step(&mut self, rng: &mut Rng, tally: &mut Tally) {
         let leases = self.leases();
         match rng.below(100) {
@@ -536,9 +554,20 @@ impl Run {
                 let mut req = TxnRequest::when(compares);
                 req.success = branch(rng, &leases, 4);
                 req.failure = branch(rng, &leases, 3);
+                // The plan, made on the state before the step, is what the
+                // step then does.
+                let planned = self.real.plan_txn(&req);
                 let real = self.real.apply_txn(&req);
                 let model = self.model.apply_txn(&req);
                 tally.compare("transaction", &real, &model);
+                tally.compare(
+                    "plan against its application",
+                    &planned
+                        .clone()
+                        .map(|(response, record)| (response, record.events)),
+                    &real,
+                );
+                self.replicate(&planned, tally);
                 match &real {
                     Ok((response, events)) => {
                         tally.reach(if response.succeeded {
@@ -565,17 +594,32 @@ impl Run {
             }
             62..=69 => {
                 let ttl = rng.below(40);
-                let real = self.real.lease_grant(
+                let (ttl_ms, now) = (
                     DurationMs::from_millis(ttl),
                     Timestamp::from_millis(self.now),
                 );
+                let planned = self.real.plan_lease_grant(ttl_ms, now);
+                let real = self.real.lease_grant(ttl_ms, now);
                 let model = self.model.lease_grant(ttl, self.now);
                 tally.compare("lease grant", &real, &model);
+                tally.compare(
+                    "plan against its application",
+                    &planned.clone().map(|(id, _)| id),
+                    &real,
+                );
+                self.replicate(&planned, tally);
             }
             70..=77 => {
                 let id = LeaseId::new(rng.below(self.model.next_lease + 1));
                 let now = Timestamp::from_millis(self.now);
+                let planned = self.real.plan_lease_keepalive(id, now);
                 let real = self.real.lease_keepalive(id, now);
+                tally.compare(
+                    "plan against its application",
+                    &planned.clone().map(|(expiry, _)| expiry),
+                    &real,
+                );
+                self.replicate(&planned, tally);
                 tally.compare(
                     "lease keepalive",
                     &real,
@@ -600,8 +644,17 @@ impl Run {
                 } else {
                     LeaseId::new(rng.below(self.model.next_lease + 1))
                 };
+                let planned = self.real.plan_lease_revoke(id).map(|record| ((), record));
                 let real = self.real.lease_revoke(id);
                 tally.compare("lease revoke", &real, &self.model.lease_revoke(id));
+                tally.compare(
+                    "plan against its application",
+                    &planned
+                        .clone()
+                        .map(|(_, record)| (record.revision, record.events)),
+                    &real,
+                );
+                self.replicate(&planned, tally);
                 if let Ok((revision, events)) = &real {
                     let (revision, events) = (*revision, events.clone());
                     if !events.is_empty() {
@@ -612,7 +665,22 @@ impl Run {
             }
             82..=92 => {
                 self.now += rng.below(15);
+                let planned = self
+                    .real
+                    .plan_expire(Timestamp::from_millis(self.now))
+                    .map(|record| ((), record));
+                self.replicate(&planned, tally);
                 let real = self.real.expire(Timestamp::from_millis(self.now)).unwrap();
+                let record = planned.unwrap().1;
+                tally.compare(
+                    "plan against its application",
+                    &(
+                        record.ended().collect::<Vec<_>>(),
+                        record.revision,
+                        &record.events,
+                    ),
+                    &(real.expired.clone(), real.revision, &real.events),
+                );
                 let (expired, revision, events) = self.model.expire(self.now);
                 tally.compare(
                     "lease expiry",
@@ -633,6 +701,11 @@ impl Run {
                 };
                 let real = self.real.compact(Revision::new(target));
                 tally.compare("compaction", &real, &self.model.compact(target));
+                tally.compare(
+                    "compaction",
+                    &self.replica.compact(Revision::new(target)),
+                    &real,
+                );
                 tally.reach(if real.is_ok() {
                     "compaction"
                 } else {
@@ -658,6 +731,9 @@ impl Run {
             &self.real.compacted().get(),
             &self.model.compacted,
         );
+        // Fed nothing but records, the replica is the state the real one
+        // is: every version of every key, every lease.
+        tally.compare("replica fed by records", &self.replica, &self.real);
     }
 
     /// Compares everything that can be read.
@@ -750,6 +826,7 @@ fn mvcc_state_agrees_with_the_reference_model() {
         let mut rng = Rng(0x5eed_0000 + seed);
         let mut run = Run {
             real: MvccState::default(),
+            replica: MvccState::default(),
             model: Model::new(StoreLimits::default()),
             live: BTreeMap::new(),
             now: 0,
@@ -820,6 +897,9 @@ fn mvcc_state_agrees_with_the_reference_model() {
         "range page at a revision",
         "history",
         "history against live events",
+        "plan against its application",
+        "record applied to the replica",
+        "replica fed by records",
     ] {
         assert!(
             tally.checks[what] >= 1_000,

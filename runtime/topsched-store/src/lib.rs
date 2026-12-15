@@ -30,10 +30,43 @@
 //! | [`watch`] | [`WatchEvent`], [`WatchResponse`], [`WatchStream`] and the [`WatchHub`] every backend sends through. |
 //! | [`traits`] | [`KvStore`], the contract of every backend, and [`TypedStore`], typed reads and writes over it. |
 //! | [`mvcc`] | [`MvccState`]: the versions, leases, history and snapshots behind every backend. |
-//! | [`memory`] | The in-memory backend. Not yet written. |
+//! | [`memory`] | [`MemoryStore`]: the in-memory backend, for tests and simulation. |
+//! | `redb` | `RedbStore`: the persistent, single-node backend. Behind the `redb` feature. |
 //!
-//! The persistent backend, on redb, is behind the `redb-backend`
-//! feature.
+//! # Backends
+//!
+//! Both backends are one [`MvccState`], which holds the store's whole
+//! meaning, with a [`WatchHub`] beside it; they differ in what is under
+//! it, and answer alike. `tests/conformance.rs` holds them to that, one
+//! behaviour at a time.
+//!
+//! * [`MemoryStore`] has nothing under it. It is for tests and for the
+//!   simulator, and can be saved to bytes and started from them.
+//! * `RedbStore`, behind the `redb` feature, writes every change to a
+//!   redb database file before it shows it to anyone, and recovers its
+//!   state from that file when it is opened. It is for one node.
+//!
+//! ```
+//! use topsched_store::txn::{Op, TxnRequest};
+//! use topsched_store::{KvStore, MemoryStore, Revision};
+//!
+//! let store = MemoryStore::default();
+//! let mut watch = store.watch(b"/v1/queue/", Revision::new(1)).unwrap();
+//!
+//! // Only if nobody has made the queue yet.
+//! let made = store.txn(TxnRequest::put_if_missing("/v1/queue/training", "spec")).unwrap();
+//! assert!(made.succeeded);
+//! assert_eq!(made.revision, Revision::new(1));
+//! let again = store.txn(TxnRequest::put_if_missing("/v1/queue/training", "other")).unwrap();
+//! assert!(!again.succeeded);
+//!
+//! // The watcher was told of the one write, and reads see it.
+//! let told = watch.try_next().unwrap().unwrap();
+//! assert_eq!(told.events[0].kv.value, b"spec");
+//! assert!(watch.try_next().is_none());
+//! let read = store.txn(TxnRequest::when([]).then([Op::get("/v1/queue/training")])).unwrap();
+//! assert_eq!(read.revision, Revision::new(1));
+//! ```
 //!
 //! # Conventions
 //!
@@ -75,16 +108,17 @@ pub mod traits;
 
 pub mod mvcc;
 
-/// The in-memory backend. Not yet written.
 pub mod memory;
 
-/// The persistent backend. Not yet written.
-#[cfg(feature = "redb-backend")]
+#[cfg(feature = "redb")]
 pub mod redb;
 
 pub use crate::codec::{AnyCodec, Codec, Envelope, Format, JsonCodec, PostcardCodec, SCHEMA_V1};
 pub use crate::keys::{Key, KeyKind};
-pub use crate::mvcc::{Lease, LeaseExpiry, MvccState, Version};
+pub use crate::memory::MemoryStore;
+pub use crate::mvcc::{Lease, LeaseChange, LeaseExpiry, MvccState, TxnRecord, Version};
+#[cfg(feature = "redb")]
+pub use crate::redb::{RedbConfig, RedbStats, RedbStore};
 pub use crate::traits::{CasOutcome, KvStore, RangePage, TypedStore, Versioned};
 pub use crate::txn::{CmpOp, Compare, CompareTarget, Op, OpResult, TxnRequest, TxnResponse};
 pub use crate::watch::{EventKind, WatchEvent, WatchHub, WatchId, WatchResponse, WatchStream};
