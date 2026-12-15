@@ -27,7 +27,10 @@
 //! | [`keys`] | [`Key`] and [`KeyKind`]: the typed schema of the keys, and the bounds of a prefix scan. |
 //! | [`codec`] | [`Envelope`], [`Codec`] and its implementations: how typed values become bytes and back. |
 //! | [`txn`] | [`TxnRequest`], [`Compare`], [`Op`] and [`TxnResponse`]: what a transaction asks and answers. |
-//! | [`traits`], [`mvcc`], [`watch`], [`memory`] | The store itself and its in-memory backend. Not yet written. |
+//! | [`watch`] | [`WatchEvent`], [`WatchResponse`], [`WatchStream`] and the [`WatchHub`] every backend sends through. |
+//! | [`traits`] | [`KvStore`], the contract of every backend, and [`TypedStore`], typed reads and writes over it. |
+//! | [`mvcc`] | [`MvccState`]: the versions, leases, history and snapshots behind every backend. |
+//! | [`memory`] | The in-memory backend. Not yet written. |
 //!
 //! The persistent backend, on redb, is behind the `redb-backend`
 //! feature.
@@ -66,14 +69,11 @@ pub mod codec;
 
 pub mod txn;
 
-/// The store interface the backends implement. Not yet written.
+pub mod watch;
+
 pub mod traits;
 
-/// The versioned index behind every backend. Not yet written.
 pub mod mvcc;
-
-/// Prefix watches. Not yet written.
-pub mod watch;
 
 /// The in-memory backend. Not yet written.
 pub mod memory;
@@ -84,7 +84,10 @@ pub mod redb;
 
 pub use crate::codec::{AnyCodec, Codec, Envelope, Format, JsonCodec, PostcardCodec, SCHEMA_V1};
 pub use crate::keys::{Key, KeyKind};
+pub use crate::mvcc::{Lease, LeaseExpiry, MvccState, Version};
+pub use crate::traits::{CasOutcome, KvStore, RangePage, TypedStore, Versioned};
 pub use crate::txn::{CmpOp, Compare, CompareTarget, Op, OpResult, TxnRequest, TxnResponse};
+pub use crate::watch::{EventKind, WatchEvent, WatchHub, WatchId, WatchResponse, WatchStream};
 
 /// Why the store refused a request or could not answer it.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]

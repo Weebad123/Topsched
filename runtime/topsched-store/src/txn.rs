@@ -344,14 +344,19 @@ fn invalid_key(what: &str, why: impl core::fmt::Display) -> StoreError {
 }
 
 /// Checks a key: 1 to `max_key_bytes` bytes.
-fn check_key(what: &str, key: &[u8], limits: &StoreLimits) -> Result<()> {
+pub(crate) fn check_key(what: &str, key: &[u8], limits: &StoreLimits) -> Result<()> {
     if key.is_empty() {
         return Err(invalid_key(what, "the key is empty"));
     }
     check_key_len(what, "key", key, limits)
 }
 
-fn check_key_len(what: &str, noun: &str, key: &[u8], limits: &StoreLimits) -> Result<()> {
+pub(crate) fn check_key_len(
+    what: &str,
+    noun: &str,
+    key: &[u8],
+    limits: &StoreLimits,
+) -> Result<()> {
     if key.len() > limits.max_key_bytes {
         return Err(invalid_key(
             what,
