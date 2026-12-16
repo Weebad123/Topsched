@@ -1,0 +1,159 @@
+// The messages and enums every area of the topsched API shares: why a
+// decision came out as it did, where in the topology, labels, paging and
+// the detail of an error.
+//
+// Units follow the core model. Times are milliseconds since the Unix
+// epoch and durations are milliseconds, both `uint64` fields ending in
+// `_ms`. Bandwidth ends in `_mbps`, memory in `_mib`, ratios are `uint32`
+// basis points ending in `_bp`. Name IDs are strings, numeric IDs are
+// `uint32`, revisions and epochs are `uint64`.
+syntax = "proto3";
+
+package topsched.v1;
+
+// Why a workload is not where it asked to be. Mirrors the core's
+// `ReasonCode` one to one: the numbers follow the core's declaration
+// order, and a code added to the core is added here with the next number.
+enum ReasonCode {
+  // Not set. Never sent by the server; refused when received.
+  REASON_CODE_UNSPECIFIED = 0;
+  // The queue's quota does not cover the request.
+  REASON_CODE_QUOTA_EXCEEDED = 1;
+  // Too few free GPUs of an acceptable kind.
+  REASON_CODE_INSUFFICIENT_CAPACITY = 2;
+  // No NVLink domain has room for a whole NVLink group.
+  REASON_CODE_NO_NVLINK_DOMAIN_FITS = 3;
+  // The ranks cannot be lined up on matching NIC rails.
+  REASON_CODE_RAIL_ALIGNMENT_IMPOSSIBLE = 4;
+  // The placement would cross more oversubscribed links than allowed.
+  REASON_CODE_OVERSUBSCRIPTION_LIMIT = 5;
+  // A link lacks the bandwidth the placement would need.
+  REASON_CODE_BANDWIDTH_EXCEEDED = 6;
+  // Candidate hardware is excluded by its health state.
+  REASON_CODE_HEALTH_EXCLUDED = 7;
+  // The required fabric plane is unavailable.
+  REASON_CODE_PLANE_UNAVAILABLE = 8;
+  // No hardware satisfies the workload's hard constraints.
+  REASON_CODE_CONSTRAINT_UNSATISFIABLE = 9;
+  // The requested isolation level cannot be provided.
+  REASON_CODE_ISOLATION_UNAVAILABLE = 10;
+  // The capacity is held by another workload's reservation.
+  REASON_CODE_RESERVATION_HELD = 11;
+  // Waiting for lower-priority workloads to be preempted.
+  REASON_CODE_PREEMPTION_PENDING = 12;
+  // Waiting for a preempted workload to finish checkpointing.
+  REASON_CODE_AWAITING_CHECKPOINT = 13;
+  // Waiting for an external admission check.
+  REASON_CODE_ADMISSION_CHECK_PENDING = 14;
+  // The placement search ran out of time.
+  REASON_CODE_TIME_BUDGET_EXCEEDED = 15;
+}
+
+// A level of the topology hierarchy, from the widest to the narrowest.
+// Mirrors the core's `TopologyLevel` one to one, in the same order.
+enum TopologyLevel {
+  // Not set. Never sent by the server; refused when received.
+  TOPOLOGY_LEVEL_UNSPECIFIED = 0;
+  // A whole site or data center.
+  TOPOLOGY_LEVEL_SITE = 1;
+  // A fabric plane.
+  TOPOLOGY_LEVEL_PLANE = 2;
+  // A group of spine switches.
+  TOPOLOGY_LEVEL_SPINE_GROUP = 3;
+  // The nodes under one leaf switch.
+  TOPOLOGY_LEVEL_LEAF = 4;
+  // The GPUs joined by one NVLink fabric.
+  TOPOLOGY_LEVEL_NVLINK_DOMAIN = 5;
+  // One compute node.
+  TOPOLOGY_LEVEL_NODE = 6;
+  // The devices under one PCIe switch.
+  TOPOLOGY_LEVEL_PCIE_SWITCH = 7;
+  // One GPU.
+  TOPOLOGY_LEVEL_GPU = 8;
+}
+
+// One obstacle a decision met: what it was, where, and how often.
+message Reason {
+  // What went wrong. Never unspecified.
+  ReasonCode code = 1;
+  // The topology level the obstacle applies to, if it applies to one.
+  // Never unspecified when present.
+  optional TopologyLevel level = 2;
+  // The domain the obstacle applies to, if it applies to one.
+  optional uint32 domain_id = 3;
+  // Free text for people. Not part of what makes two reasons the same.
+  string detail = 4;
+  // How many times the obstacle was met.
+  uint32 count = 5;
+}
+
+// The obstacles a decision met, in the order each was first met. No two
+// entries share a code, a level and a domain.
+message ReasonTrail {
+  // The obstacles, each once, in the order first met.
+  repeated Reason reasons = 1;
+}
+
+// One entry of a string-to-string map. Wherever labels appear they are
+// sorted by key, and no key appears twice.
+message Label {
+  // The key. Unique among the labels it is listed with.
+  string key = 1;
+  // The value.
+  string value = 2;
+}
+
+// Which page of a list to return.
+message PageRequest {
+  // The most items to return. Zero asks for the server's default; the
+  // largest size accepted is 1000.
+  uint32 page_size = 1;
+  // Where to continue: the `next_page_token` of the page before, or empty
+  // for the first page. Tokens are opaque: a client passes them back as
+  // they came, and must not build or change them.
+  string page_token = 2;
+}
+
+// Where a page of a list stands.
+message PageInfo {
+  // The token that asks for the next page; empty on the last page.
+  string next_page_token = 1;
+  // How many items the whole list holds, if the server counted them.
+  optional uint64 total = 2;
+}
+
+// The kind of an error, beside the gRPC status code that carries it.
+enum ErrorCode {
+  // Not set.
+  ERROR_CODE_UNSPECIFIED = 0;
+  // A field of the request is invalid; `field_path` says which.
+  ERROR_CODE_INVALID_ARGUMENT = 1;
+  // What the request names does not exist.
+  ERROR_CODE_NOT_FOUND = 2;
+  // What the request would create exists already.
+  ERROR_CODE_ALREADY_EXISTS = 3;
+  // The request is valid, and the system is not in a state to carry it
+  // out.
+  ERROR_CODE_FAILED_PRECONDITION = 4;
+  // This server does not lead; send the request to the leader.
+  ERROR_CODE_NOT_LEADER = 5;
+  // A concurrent change got there first; read again and retry.
+  ERROR_CODE_CONFLICT = 6;
+  // A limit was reached: a quota, a rate or a size.
+  ERROR_CODE_RESOURCE_EXHAUSTED = 7;
+  // The server failed. Not the client's doing.
+  ERROR_CODE_INTERNAL = 8;
+}
+
+// What went wrong with a request, in the details of its gRPC status.
+message ErrorDetail {
+  // The kind of error.
+  ErrorCode code = 1;
+  // The dotted path of the offending field, such as
+  // `workload.role_sets[2].shape.tp`; empty if no one field is at fault.
+  string field_path = 2;
+  // What went wrong, for people.
+  string message = 3;
+  // The obstacles behind the error, if scheduling met any.
+  repeated Reason reasons = 4;
+}

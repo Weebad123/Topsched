@@ -1,0 +1,403 @@
+//! The code-generation pipeline: it needs no `protoc`, makes a client and
+//! a server of every service, writes the descriptor set, and derives `Eq`
+//! and `Hash` exactly where every field allows it, once.
+//!
+//! The pipeline is `build_support/codegen.rs`, the very file `build.rs`
+//! runs, included here; and what the build itself wrote is read from
+//! `OUT_DIR`.
+
+#[path = "../build_support/codegen.rs"]
+mod codegen;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use prost::Message;
+use prost_types::FileDescriptorSet;
+
+fn crate_dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn names(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+fn selftest() -> FileDescriptorSet {
+    let root = crate_dir().join("fixtures/selftest");
+    let files = codegen::proto_files(&root).unwrap();
+    codegen::compile(&root, &files).unwrap()
+}
+
+/// How many times `Eq` is derived for the struct or enum `name` in the
+/// generated `code`. `None` if there is no such type. Attributes may run
+/// over several lines, as the generator formats long derive lists.
+fn eq_derives(code: &str, name: &str) -> Option<usize> {
+    let declarations = [
+        format!("pub struct {name} {{"),
+        format!("pub enum {name} {{"),
+    ];
+    let mut attributes: Vec<String> = Vec::new();
+    let mut open = 0i32;
+    for line in code.lines().map(str::trim) {
+        if open > 0 || line.starts_with("#[") {
+            if open == 0 {
+                attributes.push(String::new());
+            }
+            let current = attributes.last_mut().expect("an attribute was started");
+            current.push_str(line);
+            open += line.matches('[').count() as i32 - line.matches(']').count() as i32;
+        } else if line.starts_with("///") {
+            // Documentation before the attributes.
+        } else if declarations.iter().any(|declaration| line == declaration) {
+            let count = attributes
+                .iter()
+                .filter_map(|attribute| {
+                    attribute
+                        .strip_prefix("#[derive(")
+                        .and_then(|rest| rest.strip_suffix(")]"))
+                })
+                .flat_map(|items| items.split(','))
+                .filter(|item| item.trim() == "Eq")
+                .count();
+            return Some(count);
+        } else {
+            attributes.clear();
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------
+// The plan
+// ---------------------------------------------------------------------
+
+#[test]
+fn the_apis_shared_messages_all_derive_and_prost_misses_the_lists() {
+    let fds = FileDescriptorSet::decode(topsched_proto::FILE_DESCRIPTOR_SET).unwrap();
+    let plan = codegen::eq_hash_plan(&fds);
+    let all = names(&[
+        ".topsched.v1.ErrorDetail",
+        ".topsched.v1.Label",
+        ".topsched.v1.PageInfo",
+        ".topsched.v1.PageRequest",
+        ".topsched.v1.Reason",
+        ".topsched.v1.ReasonTrail",
+    ]);
+    assert_eq!(plan.derivable, all);
+    assert!(plan.refused.is_empty(), "{:?}", plan.refused);
+    // prost derives for what has no repeated message field; the two
+    // lists of reasons get the attribute.
+    assert_eq!(
+        plan.by_prost,
+        names(&[
+            ".topsched.v1.Label",
+            ".topsched.v1.PageInfo",
+            ".topsched.v1.PageRequest",
+            ".topsched.v1.Reason",
+        ])
+    );
+    assert_eq!(
+        plan.message_attributes,
+        names(&[".topsched.v1.ErrorDetail", ".topsched.v1.ReasonTrail"])
+    );
+    assert!(plan.oneof_attributes.is_empty());
+}
+
+#[test]
+fn the_plan_derives_where_every_field_allows_and_nowhere_else() {
+    let plan = codegen::eq_hash_plan(&selftest());
+    let p = ".topsched.selftest.v1.";
+    let full = |items: &[&str]| -> BTreeSet<String> {
+        items.iter().map(|item| format!("{p}{item}")).collect()
+    };
+    assert_eq!(
+        plan.derivable,
+        full(&[
+            "Bag",
+            "BagChoice",
+            "Basket",
+            "Basket.Group",
+            "Chain",
+            "Choice",
+            "EchoRequest",
+            "EchoResponse",
+            "Mixed",
+            "Mixed.Good",
+            "Outer",
+            "Outer.Inner",
+            "Outer.Inner.Deepest",
+            "Ping",
+            "Plain",
+            "Pong",
+            "Tree.Leaf",
+            "WatchRequest",
+            "WatchResponse",
+        ])
+    );
+    assert_eq!(
+        plan.by_prost,
+        full(&[
+            "Choice",
+            "EchoRequest",
+            "EchoResponse",
+            "Mixed",
+            "Mixed.Good",
+            "Outer",
+            "Outer.Inner",
+            "Outer.Inner.Deepest",
+            "Plain",
+            "Tree.Leaf",
+            "WatchRequest",
+            "WatchResponse",
+        ])
+    );
+    // `Basket.Group` gets it from `Basket`.
+    assert_eq!(
+        plan.message_attributes,
+        full(&["Bag", "BagChoice", "Basket", "Chain", "Ping", "Pong"])
+    );
+    assert_eq!(
+        plan.derivable_oneofs,
+        full(&["BagChoice.bag_pick", "Choice.pick"])
+    );
+    assert_eq!(plan.oneof_attributes, full(&["BagChoice.bag_pick"]));
+
+    let refused: Vec<(&str, &str)> = plan
+        .refused
+        .iter()
+        .map(|(name, why)| (&name[p.len()..], why.as_str()))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            ("BadChoice", "field floating holds .topsched.selftest.v1.Floating, which does not derive"),
+            ("Floating", "field ratio is a floating-point number"),
+            ("HoldsFloating", "field inner holds .topsched.selftest.v1.Floating, which does not derive"),
+            ("Mapped", "field entries is a map"),
+            ("Mapped.EntriesEntry", "a map entry has no struct"),
+            ("Mixed.Bad", "field ratio is a floating-point number"),
+            (
+                "Tree",
+                "nested message .topsched.selftest.v1.Tree.Leaf derives through prost already, and \
+                 the attribute this message needs would derive it twice"
+            ),
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------
+// Generating
+// ---------------------------------------------------------------------
+
+/// Makes `protoc` unreachable for as long as it lives: `PROTOC` points
+/// at nothing and `PATH` at an empty directory.
+struct NoProtoc {
+    protoc: Option<std::ffi::OsString>,
+    path: Option<std::ffi::OsString>,
+    _empty: tempfile::TempDir,
+}
+
+impl NoProtoc {
+    fn new() -> Self {
+        let empty = tempfile::tempdir().unwrap();
+        let guard = Self {
+            protoc: std::env::var_os("PROTOC"),
+            path: std::env::var_os("PATH"),
+            _empty: empty,
+        };
+        std::env::set_var("PROTOC", guard._empty.path().join("protoc"));
+        std::env::set_var("PATH", guard._empty.path());
+        guard
+    }
+}
+
+impl Drop for NoProtoc {
+    fn drop(&mut self) {
+        match self.protoc.take() {
+            Some(value) => std::env::set_var("PROTOC", value),
+            None => std::env::remove_var("PROTOC"),
+        }
+        match self.path.take() {
+            Some(value) => std::env::set_var("PATH", value),
+            None => std::env::remove_var("PATH"),
+        }
+    }
+}
+
+#[test]
+fn the_pipeline_needs_no_protoc_and_makes_a_client_and_a_server_of_every_service() {
+    let out = tempfile::tempdir().unwrap();
+    let generated = {
+        let _no_protoc = NoProtoc::new();
+        codegen::generate(selftest(), out.path(), Some("selftest.bin"), true).unwrap()
+    };
+    assert_eq!(
+        generated.rust_files,
+        [out.path().join("topsched.selftest.v1.rs")]
+    );
+    let code = std::fs::read_to_string(&generated.rust_files[0]).unwrap();
+    assert!(code.contains("pub mod selftest_service_client {"));
+    assert!(code.contains("pub mod selftest_service_server {"));
+    assert!(code.contains("pub async fn echo("));
+    assert!(code.contains("pub async fn watch("));
+    assert!(
+        code.contains("type WatchStream"),
+        "the streaming RPC has its stream type"
+    );
+    assert!(
+        code.contains("pub async fn connect<D>("),
+        "transport asked for"
+    );
+    assert!(code.contains("tonic_prost::ProstCodec"));
+
+    // The descriptor set is written whole, and reads back as compiled.
+    let descriptor = generated.descriptor.unwrap();
+    assert_eq!(descriptor, out.path().join("selftest.bin"));
+    let bytes = std::fs::read(&descriptor).unwrap();
+    assert_eq!(
+        FileDescriptorSet::decode(bytes.as_slice()).unwrap(),
+        selftest()
+    );
+
+    // Without transport, no constructor that opens a connection.
+    let bare = tempfile::tempdir().unwrap();
+    let generated = codegen::generate(selftest(), bare.path(), None, false).unwrap();
+    assert!(generated.descriptor.is_none());
+    let code = std::fs::read_to_string(&generated.rust_files[0]).unwrap();
+    assert!(code.contains("pub mod selftest_service_client {"));
+    assert!(!code.contains("pub async fn connect<D>("));
+    assert!(!code.contains("tonic::transport"));
+}
+
+#[test]
+fn every_type_derives_eq_as_planned_and_never_twice() {
+    let out = tempfile::tempdir().unwrap();
+    let fds = selftest();
+    let generated = codegen::generate(fds, out.path(), None, true).unwrap();
+    let code = std::fs::read_to_string(&generated.rust_files[0]).unwrap();
+    let plan = generated.plan;
+    let mut checked = 0;
+    for name in plan.derivable.iter().chain(plan.refused.keys()) {
+        if name.ends_with("Entry") {
+            continue; // A map entry has no struct.
+        }
+        let short = name.rsplit('.').next().unwrap();
+        let expected = usize::from(plan.derivable.contains(name));
+        assert_eq!(eq_derives(&code, short), Some(expected), "{name}");
+        checked += 1;
+    }
+    assert_eq!(checked, 25);
+    for (oneof, expected) in [("Pick", 1), ("BagPick", 1), ("BadPick", 0)] {
+        assert_eq!(eq_derives(&code, oneof), Some(expected), "oneof {oneof}");
+    }
+    // A nested proto enum derives by itself, once, whatever its message.
+    assert_eq!(eq_derives(&code, "Kind"), Some(1));
+}
+
+#[test]
+fn proto_files_are_found_at_any_depth_in_order_and_bad_ones_named() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(codegen::proto_files(dir.path())
+        .unwrap_err()
+        .to_string()
+        .contains("holds no .proto file"));
+    for path in ["b.proto", "a.proto", "deep/c.proto", "notes.txt"] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "syntax = \"proto3\";\npackage x.v1;\n").unwrap();
+    }
+    let found: Vec<PathBuf> = codegen::proto_files(dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|path| path.strip_prefix(dir.path()).unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            PathBuf::from("a.proto"),
+            PathBuf::from("b.proto"),
+            PathBuf::from("deep/c.proto")
+        ]
+    );
+    assert!(codegen::proto_files(&dir.path().join("missing")).is_err());
+
+    std::fs::write(
+        dir.path().join("a.proto"),
+        "syntax = \"proto3\";\nmessage {\n",
+    )
+    .unwrap();
+    let files = codegen::proto_files(dir.path()).unwrap();
+    let error = codegen::compile(dir.path(), &files)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("a.proto"), "{error}");
+}
+
+// ---------------------------------------------------------------------
+// What the build wrote
+// ---------------------------------------------------------------------
+
+#[test]
+fn the_build_wrote_the_descriptor_where_the_crate_reads_it() {
+    let out = Path::new(env!("OUT_DIR"));
+    let written = std::fs::read(out.join(codegen::DESCRIPTOR_FILE)).unwrap();
+    assert_eq!(codegen::DESCRIPTOR_FILE, "topsched_v1_descriptor.bin");
+    assert_eq!(written, topsched_proto::FILE_DESCRIPTOR_SET);
+    // Compiled afresh, the API gives the same descriptor: the build is
+    // reproducible, and the crate is not stale.
+    let root = crate_dir().join("proto");
+    let files = codegen::proto_files(&root.join("topsched/v1")).unwrap();
+    let fresh = codegen::compile(&root, &files).unwrap();
+    assert_eq!(fresh.encode_to_vec(), written);
+}
+
+#[test]
+fn the_build_derives_eq_once_on_every_shared_message() {
+    let code = std::fs::read_to_string(Path::new(env!("OUT_DIR")).join("topsched.v1.rs")).unwrap();
+    for name in [
+        "Reason",
+        "ReasonTrail",
+        "Label",
+        "PageRequest",
+        "PageInfo",
+        "ErrorDetail",
+    ] {
+        assert_eq!(eq_derives(&code, name), Some(1), "{name}");
+    }
+}
+
+#[test]
+fn the_build_reruns_when_a_proto_file_or_the_pipeline_changes() {
+    // Cargo keeps what a build script printed beside its OUT_DIR: in
+    // `output`, or in `run/stdout` with the newer layout of the build
+    // directory.
+    let beside = Path::new(env!("OUT_DIR")).parent().unwrap();
+    let printed = ["output", "run/stdout"]
+        .iter()
+        .find_map(|name| std::fs::read_to_string(beside.join(name)).ok())
+        .expect("cargo kept the build script's output");
+    let reruns: BTreeSet<&str> = printed
+        .lines()
+        .filter_map(|line| line.strip_prefix("cargo:rerun-if-changed="))
+        .collect();
+    let api = crate_dir().join("proto/topsched/v1");
+    assert!(reruns.contains(api.to_str().unwrap()), "{printed}");
+    for file in codegen::proto_files(&api).unwrap() {
+        assert!(
+            reruns.contains(file.to_str().unwrap()),
+            "{}",
+            file.display()
+        );
+    }
+    assert!(reruns.contains("build_support/codegen.rs"));
+    let fixtures = crate_dir().join("fixtures/selftest");
+    assert!(reruns.contains(fixtures.to_str().unwrap()));
+    for file in codegen::proto_files(&fixtures).unwrap() {
+        assert!(
+            reruns.contains(file.to_str().unwrap()),
+            "{}",
+            file.display()
+        );
+    }
+}

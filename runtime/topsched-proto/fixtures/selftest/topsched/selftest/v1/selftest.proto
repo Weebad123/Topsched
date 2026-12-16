@@ -1,0 +1,193 @@
+// A package the API does not ship, for the crate's own unit tests: the
+// code-generation pipeline must handle services, oneofs, nesting and types
+// that cannot derive `Eq` and `Hash`, whether the API has them yet or not.
+// It need not follow the API's schema rules, and it does not.
+syntax = "proto3";
+
+package topsched.selftest.v1;
+
+// Plain scalars, bytes and an optional: derives.
+message Plain {
+  // A name.
+  string name = 1;
+  // Some bytes.
+  bytes payload = 2;
+  // Present or not.
+  optional uint64 maybe = 3;
+  // A nested enum: it derives `Eq` and `Hash` already, and must not twice.
+  Kind kind = 4;
+  // The kinds.
+  enum Kind {
+    // Not set.
+    KIND_UNSPECIFIED = 0;
+    // One.
+    KIND_ONE = 1;
+  }
+}
+
+// A oneof of derivable members: derives, and so does its oneof.
+message Choice {
+  // One of them.
+  oneof pick {
+    // A number.
+    uint32 number = 1;
+    // A plain message.
+    Plain plain = 2;
+  }
+}
+
+// A floating-point field: does not derive.
+message Floating {
+  // A ratio, against the API's rules.
+  double ratio = 1;
+}
+
+// A map: does not derive.
+message Mapped {
+  // Entries, against the API's rules.
+  map<string, string> entries = 1;
+}
+
+// Holds a message that does not derive: does not derive.
+message HoldsFloating {
+  // The message that does not derive.
+  Floating inner = 1;
+}
+
+// A oneof with a member that does not derive: neither derives.
+message BadChoice {
+  // One of them.
+  oneof bad_pick {
+    // A number.
+    uint32 number = 1;
+    // A message that does not derive.
+    Floating floating = 2;
+  }
+}
+
+// Derives through prost, as do the messages nested in it.
+message Outer {
+  // The nested message.
+  Inner inner = 1;
+  // Nested, derivable.
+  message Inner {
+    // A value.
+    uint32 value = 1;
+    // Nested deeper, derivable.
+    message Deepest {
+      // A flag.
+      bool flag = 1;
+    }
+  }
+}
+
+// Derives through prost; of its nested messages one does not derive and
+// one does.
+message Mixed {
+  // A value.
+  uint32 value = 1;
+  // Nested, does not derive.
+  message Bad {
+    // Against the rules.
+    float ratio = 1;
+  }
+  // Nested, derives.
+  message Good {
+    // A value.
+    uint32 value = 1;
+  }
+}
+
+// A repeated message field: prost does not derive, the attribute does.
+message Bag {
+  // The items.
+  repeated Plain items = 1;
+}
+
+// Needs the attribute, and so does the message nested in it, which gets
+// it from this one.
+message Basket {
+  // The groups.
+  repeated Group groups = 1;
+  // Nested; needs the attribute too.
+  message Group {
+    // The items.
+    repeated Plain items = 1;
+  }
+}
+
+// Needs the attribute, and nests a message prost derives for: the
+// attribute would derive that twice, so this one is left without.
+message Tree {
+  // The leaves.
+  repeated Leaf leaves = 1;
+  // Nested; prost derives for it.
+  message Leaf {
+    // Tags: repeated scalars are fine for prost.
+    repeated string tags = 1;
+  }
+}
+
+// Two messages that hold each other: both derive, by the attribute.
+message Ping {
+  // The other.
+  Pong pong = 1;
+}
+
+// See `Ping`.
+message Pong {
+  // The other.
+  repeated Ping pings = 1;
+}
+
+// Holds itself: prost does not derive, the attribute does.
+message Chain {
+  // The next link.
+  Chain next = 1;
+  // A value.
+  uint32 value = 2;
+}
+
+// A oneof with a member that needs the attribute: so do the oneof and the
+// message.
+message BagChoice {
+  // One of them.
+  oneof bag_pick {
+    // A bag.
+    Bag bag = 1;
+    // A number.
+    uint32 number = 2;
+  }
+}
+
+// The request of `Echo`.
+message EchoRequest {
+  // What to echo.
+  Plain plain = 1;
+}
+
+// The response of `Echo`.
+message EchoResponse {
+  // What was echoed.
+  Plain plain = 1;
+}
+
+// The request of `Watch`.
+message WatchRequest {
+  // From when.
+  uint64 from_ms = 1;
+}
+
+// The response of `Watch`.
+message WatchResponse {
+  // A choice.
+  Choice choice = 1;
+}
+
+// A service: the pipeline must make a client and a server of it.
+service SelftestService {
+  // Unary.
+  rpc Echo(EchoRequest) returns (EchoResponse);
+  // Server streaming.
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+}

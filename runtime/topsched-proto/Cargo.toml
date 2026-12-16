@@ -1,9 +1,36 @@
 [package]
 name = "topsched-proto"
+description = "The wire format of topsched: the public gRPC API in protobuf, the generated client and server code, and the conversions between protobuf messages and the core types."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [dependencies]
 topsched-model = { path = "../../core/topsched-model" }
+prost = "0.14"
+thiserror = "2"
+tonic = { version = "0.14", default-features = false, features = ["codegen"] }
+tonic-prost = "0.14"
+
+[features]
+default = ["transport"]
+# Clients that open their own connections, with tonic's transport.
+transport = ["tonic/transport"]
+
+[build-dependencies]
+# A protobuf compiler in Rust: no `protoc` is needed to build.
+protox = "0.10"
+prost-types = "0.14"
+prost = "0.14"
+# `transport` lets the generator emit `connect`; whether it does is up to
+# the crate's own `transport` feature, which build.rs reads.
+tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }
+
+[dev-dependencies]
+# The schema's tests compile fixtures, and run the build's own pipeline.
+prost-types = "0.14"
+protox = "0.10"
+tempfile = "3"
+tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }

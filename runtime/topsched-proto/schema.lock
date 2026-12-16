@@ -1,0 +1,69 @@
+# The schema lock of topsched.v1. Append-only: see tests/schema_lock.rs.
+# Columns, separated by tabs:
+#   file     <path>
+#   message  <name>  <file>
+#   field    <name>  <number>  <label>  <type>  <oneof or ->
+#   enum     <name>  <file>
+#   value    <name>  <number>
+#   service  <name>  <file>
+#   rpc      <name>  <request>  <response>  <streaming>
+file	topsched/v1/common.proto
+message	.topsched.v1.Reason	topsched/v1/common.proto
+field	.topsched.v1.Reason.code	1	singular	enum .topsched.v1.ReasonCode	-
+field	.topsched.v1.Reason.level	2	optional	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.Reason.domain_id	3	optional	uint32	-
+field	.topsched.v1.Reason.detail	4	singular	string	-
+field	.topsched.v1.Reason.count	5	singular	uint32	-
+message	.topsched.v1.ReasonTrail	topsched/v1/common.proto
+field	.topsched.v1.ReasonTrail.reasons	1	repeated	message .topsched.v1.Reason	-
+message	.topsched.v1.Label	topsched/v1/common.proto
+field	.topsched.v1.Label.key	1	singular	string	-
+field	.topsched.v1.Label.value	2	singular	string	-
+message	.topsched.v1.PageRequest	topsched/v1/common.proto
+field	.topsched.v1.PageRequest.page_size	1	singular	uint32	-
+field	.topsched.v1.PageRequest.page_token	2	singular	string	-
+message	.topsched.v1.PageInfo	topsched/v1/common.proto
+field	.topsched.v1.PageInfo.next_page_token	1	singular	string	-
+field	.topsched.v1.PageInfo.total	2	optional	uint64	-
+message	.topsched.v1.ErrorDetail	topsched/v1/common.proto
+field	.topsched.v1.ErrorDetail.code	1	singular	enum .topsched.v1.ErrorCode	-
+field	.topsched.v1.ErrorDetail.field_path	2	singular	string	-
+field	.topsched.v1.ErrorDetail.message	3	singular	string	-
+field	.topsched.v1.ErrorDetail.reasons	4	repeated	message .topsched.v1.Reason	-
+enum	.topsched.v1.ReasonCode	topsched/v1/common.proto
+value	.topsched.v1.ReasonCode.REASON_CODE_UNSPECIFIED	0
+value	.topsched.v1.ReasonCode.REASON_CODE_QUOTA_EXCEEDED	1
+value	.topsched.v1.ReasonCode.REASON_CODE_INSUFFICIENT_CAPACITY	2
+value	.topsched.v1.ReasonCode.REASON_CODE_NO_NVLINK_DOMAIN_FITS	3
+value	.topsched.v1.ReasonCode.REASON_CODE_RAIL_ALIGNMENT_IMPOSSIBLE	4
+value	.topsched.v1.ReasonCode.REASON_CODE_OVERSUBSCRIPTION_LIMIT	5
+value	.topsched.v1.ReasonCode.REASON_CODE_BANDWIDTH_EXCEEDED	6
+value	.topsched.v1.ReasonCode.REASON_CODE_HEALTH_EXCLUDED	7
+value	.topsched.v1.ReasonCode.REASON_CODE_PLANE_UNAVAILABLE	8
+value	.topsched.v1.ReasonCode.REASON_CODE_CONSTRAINT_UNSATISFIABLE	9
+value	.topsched.v1.ReasonCode.REASON_CODE_ISOLATION_UNAVAILABLE	10
+value	.topsched.v1.ReasonCode.REASON_CODE_RESERVATION_HELD	11
+value	.topsched.v1.ReasonCode.REASON_CODE_PREEMPTION_PENDING	12
+value	.topsched.v1.ReasonCode.REASON_CODE_AWAITING_CHECKPOINT	13
+value	.topsched.v1.ReasonCode.REASON_CODE_ADMISSION_CHECK_PENDING	14
+value	.topsched.v1.ReasonCode.REASON_CODE_TIME_BUDGET_EXCEEDED	15
+enum	.topsched.v1.TopologyLevel	topsched/v1/common.proto
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_UNSPECIFIED	0
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_SITE	1
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_PLANE	2
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_SPINE_GROUP	3
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_LEAF	4
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_NVLINK_DOMAIN	5
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_NODE	6
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_PCIE_SWITCH	7
+value	.topsched.v1.TopologyLevel.TOPOLOGY_LEVEL_GPU	8
+enum	.topsched.v1.ErrorCode	topsched/v1/common.proto
+value	.topsched.v1.ErrorCode.ERROR_CODE_UNSPECIFIED	0
+value	.topsched.v1.ErrorCode.ERROR_CODE_INVALID_ARGUMENT	1
+value	.topsched.v1.ErrorCode.ERROR_CODE_NOT_FOUND	2
+value	.topsched.v1.ErrorCode.ERROR_CODE_ALREADY_EXISTS	3
+value	.topsched.v1.ErrorCode.ERROR_CODE_FAILED_PRECONDITION	4
+value	.topsched.v1.ErrorCode.ERROR_CODE_NOT_LEADER	5
+value	.topsched.v1.ErrorCode.ERROR_CODE_CONFLICT	6
+value	.topsched.v1.ErrorCode.ERROR_CODE_RESOURCE_EXHAUSTED	7
+value	.topsched.v1.ErrorCode.ERROR_CODE_INTERNAL	8
