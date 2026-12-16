@@ -216,7 +216,10 @@ pub struct UsageEntry {
 ///
 /// The history's half-life is the policy's and is not stored. Neither
 /// is the fraction of a decay step the history had carried, less than
-/// 1/64 of a half-life: a history read back decays that much later.
+/// 1/64 of a half-life: a history read back starts its next step
+/// afresh. Whoever writes the record at every charge therefore moves
+/// `last_update` forward by whole steps only, as
+/// [`build_txn`](crate::commit::build_txn) does.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageRecord {
     /// The time the use is counted as of.
@@ -331,6 +334,92 @@ impl MirrorChange {
         self.leader_changed |= later.leader_changed;
         self.needs_reload |= later.needs_reload;
         self.reloaded |= later.reloaded;
+    }
+}
+
+/// One GPU on which the claims and the allocations disagree: see
+/// [`Mirror::claim_mismatches`].
+///
+/// The claim keys are what keeps two allocations off one GPU at commit
+/// time, and the allocations are what the scheduler places around, so
+/// each kind of disagreement is a different hazard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClaimMismatch {
+    /// An allocation holds the GPU and nothing claims it: nothing in
+    /// the store keeps another allocation off it.
+    Unclaimed {
+        /// The GPU.
+        gpu: GpuId,
+        /// The allocation that holds it.
+        holder: AllocationId,
+    },
+    /// An allocation holds the GPU and another has the claim.
+    ClaimedByAnother {
+        /// The GPU.
+        gpu: GpuId,
+        /// The allocation that holds it.
+        holder: AllocationId,
+        /// The allocation the claim names.
+        claimant: AllocationId,
+    },
+    /// The GPU is claimed by an allocation that does not hold it: the
+    /// scheduler sees it free, and no commit can take it.
+    Orphan {
+        /// The GPU.
+        gpu: GpuId,
+        /// The allocation the claim names.
+        claimant: AllocationId,
+    },
+    /// Two allocations hold the GPU. A snapshot refuses this, so a
+    /// loaded mirror never shows it.
+    HeldTwice {
+        /// The GPU.
+        gpu: GpuId,
+        /// One of the allocations.
+        first: AllocationId,
+        /// The other.
+        second: AllocationId,
+    },
+}
+
+impl ClaimMismatch {
+    /// The GPU the mismatch is about.
+    #[must_use]
+    pub fn gpu(&self) -> GpuId {
+        match self {
+            Self::Unclaimed { gpu, .. }
+            | Self::ClaimedByAnother { gpu, .. }
+            | Self::Orphan { gpu, .. }
+            | Self::HeldTwice { gpu, .. } => *gpu,
+        }
+    }
+}
+
+impl fmt::Display for ClaimMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unclaimed { gpu, holder } => {
+                write!(
+                    f,
+                    "GPU {gpu} is held by allocation {holder} and not claimed"
+                )
+            }
+            Self::ClaimedByAnother {
+                gpu,
+                holder,
+                claimant,
+            } => write!(
+                f,
+                "GPU {gpu} is held by allocation {holder} and claimed by {claimant}"
+            ),
+            Self::Orphan { gpu, claimant } => write!(
+                f,
+                "GPU {gpu} is claimed by allocation {claimant}, which does not hold it"
+            ),
+            Self::HeldTwice { gpu, first, second } => {
+                write!(f, "GPU {gpu} is held by allocations {first} and {second}")
+            }
+        }
     }
 }
 
@@ -523,7 +612,7 @@ fn only_reservation_state_moved(old: &Reservation, new: &Reservation) -> bool {
 
 /// The GPUs `allocation` holds: all of them while it occupies, none
 /// once it has ended.
-fn held_gpus(allocation: &Allocation) -> Vec<GpuId> {
+pub(crate) fn held_gpus(allocation: &Allocation) -> Vec<GpuId> {
     if occupies(allocation.state()) {
         allocation.gpus()
     } else {
@@ -1144,34 +1233,11 @@ impl Mirror {
         );
 
         // Claims against allocations.
-        let mut expected: BTreeMap<GpuId, &AllocationId> = BTreeMap::new();
-        let mut claim_findings = Vec::new();
-        for (id, allocation) in self.snapshot.allocations().iter() {
-            for gpu in held_gpus(allocation) {
-                if let Some(other) = expected.insert(gpu, id) {
-                    claim_findings
-                        .push(format!("GPU {gpu} is held by allocations {other} and {id}"));
-                }
-            }
-        }
-        for (gpu, holder) in &expected {
-            match self.claims.get(gpu) {
-                Some(claimant) if claimant == *holder => {}
-                Some(claimant) => claim_findings.push(format!(
-                    "GPU {gpu} is held by allocation {holder} and claimed by {claimant}"
-                )),
-                None => claim_findings.push(format!(
-                    "GPU {gpu} is held by allocation {holder} and not claimed"
-                )),
-            }
-        }
-        for (gpu, claimant) in &self.claims {
-            if !expected.contains_key(gpu) {
-                claim_findings.push(format!(
-                    "GPU {gpu} is claimed by allocation {claimant}, which does not hold it"
-                ));
-            }
-        }
+        let claim_findings = self
+            .claim_mismatches()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         report_capped(&mut found, "claims", claim_findings);
 
         // What is rebuilt from the records.
@@ -1209,6 +1275,51 @@ impl Mirror {
             }
         }
         report_capped(&mut found, "allocation revisions", rev_findings);
+        found
+    }
+
+    /// Every GPU on which the claims and the allocations disagree, in
+    /// GPU order within each kind; nothing, if the claims are exactly
+    /// the GPUs of the allocations that hold hardware.
+    ///
+    /// Takes time in proportion to the GPUs held and claimed.
+    #[must_use]
+    pub fn claim_mismatches(&self) -> Vec<ClaimMismatch> {
+        let mut expected: BTreeMap<GpuId, &AllocationId> = BTreeMap::new();
+        let mut found = Vec::new();
+        for (id, allocation) in self.snapshot.allocations().iter() {
+            for gpu in held_gpus(allocation) {
+                if let Some(other) = expected.insert(gpu, id) {
+                    found.push(ClaimMismatch::HeldTwice {
+                        gpu,
+                        first: other.clone(),
+                        second: id.clone(),
+                    });
+                }
+            }
+        }
+        for (gpu, holder) in &expected {
+            match self.claims.get(gpu) {
+                Some(claimant) if claimant == *holder => {}
+                Some(claimant) => found.push(ClaimMismatch::ClaimedByAnother {
+                    gpu: *gpu,
+                    holder: (*holder).clone(),
+                    claimant: claimant.clone(),
+                }),
+                None => found.push(ClaimMismatch::Unclaimed {
+                    gpu: *gpu,
+                    holder: (*holder).clone(),
+                }),
+            }
+        }
+        for (gpu, claimant) in &self.claims {
+            if !expected.contains_key(gpu) {
+                found.push(ClaimMismatch::Orphan {
+                    gpu: *gpu,
+                    claimant: claimant.clone(),
+                });
+            }
+        }
         found
     }
 

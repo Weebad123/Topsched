@@ -308,7 +308,9 @@ impl Elector {
     /// transaction produces.
     ///
     /// If the key is held, or anything fails, the unused lease is
-    /// revoked and the elector stays a follower.
+    /// revoked and the elector stays a follower. So it does if the
+    /// lease is ended before it is used, which an engine with a clock
+    /// far ahead of this one's can do.
     ///
     /// An elector that already leads does not take the key again: the
     /// call is then a [`keepalive`](Self::keepalive), and goes on to
@@ -332,6 +334,13 @@ impl Elector {
             Ok(false) => {
                 self.follow();
                 self.drop_lease(lease)?;
+                Ok(LeaderState::Follower)
+            }
+            // The lease was ended before it was used: by an engine
+            // whose clock is so far ahead that the lease had, to it,
+            // already run out. Nothing was taken, and nothing failed.
+            Err(EngineError::Store(error)) if is_lease_gone(&error) => {
+                self.follow();
                 Ok(LeaderState::Follower)
             }
             Err(error) => {

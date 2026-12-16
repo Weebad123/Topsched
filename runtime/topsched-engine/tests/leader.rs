@@ -455,6 +455,32 @@ fn a_key_lost_before_its_epoch_is_put_right_is_not_led_with() {
 }
 
 #[test]
+fn a_lease_ended_before_it_is_used_leaves_a_follower_and_is_no_error() {
+    // Another engine, whose clock is further ahead than a lease is
+    // long, reaps between this one's grant of a lease and its use of
+    // it: to that engine the lease had run out before it began.
+    let store = Tracked::new();
+    store
+        .before_txn
+        .lock()
+        .unwrap()
+        .push(Some(Box::new(|inner| {
+            assert_eq!(inner.expire_leases(at(TTL + 1)).unwrap().len(), 1);
+        })));
+    let mut a = elector(&store, "node-a");
+    let revision = store.current_revision();
+    assert_eq!(a.try_acquire(at(0)).unwrap(), LeaderState::Follower);
+    assert_eq!(a.state(), &LeaderState::Follower);
+    assert!(a.fence_compare().is_none());
+    // Nothing was taken and nothing is left behind.
+    assert_eq!(held(&store), None);
+    assert_eq!(store.current_revision(), revision);
+    assert!(store.live_leases().is_empty());
+    // With clocks that agree, it leads.
+    assert!(a.try_acquire(at(TTL + 2)).unwrap().is_leader());
+}
+
+#[test]
 fn a_failing_store_leaves_a_follower_and_no_lease() {
     let store = Tracked::new();
     let mut a = elector(&store, "node-a");

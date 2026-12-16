@@ -796,3 +796,463 @@ impl Driver {
         running
     }
 }
+
+// ---------------------------------------------------------------------
+// The engine: bootstrap, the reference commit, a world around it
+// ---------------------------------------------------------------------
+
+use topsched_engine::commit::{commit_cycle, CommitReport};
+use topsched_engine::config::EngineConfig;
+use topsched_engine::engine::{EngineCore, StepReport};
+use topsched_engine::leader::Elector;
+use topsched_engine::lifecycle_driver::{bootstrap, submit_with, CollectingSink};
+use topsched_engine::telemetry::EngineMetrics;
+
+/// A store bootstrapped, the way a deployment does it, with an HGX pod
+/// and the queues `a` and `b`, each guaranteed half of it and allowed
+/// all of it.
+pub fn bootstrapped(sus: u32, nodes_per_su: u32) -> (Arc<MemoryStore>, Vec<Queue>) {
+    let gpus = sus * nodes_per_su * 8;
+    let queues = vec![queue("a", gpus / 2, gpus), queue("b", gpus / 2, gpus)];
+    let store = Arc::new(MemoryStore::default());
+    bootstrap(
+        &*store,
+        &hgx_spec(sus, nodes_per_su),
+        &[tenant()],
+        &queues,
+        &classes(),
+        &PolicyConfig::default(),
+    )
+    .unwrap();
+    (store, queues)
+}
+
+/// The settings of an engine called `node`: a cycle at least every
+/// second and at most every 50 ms, a lease of ten seconds renewed
+/// every three.
+pub fn engine_config(node: &str) -> EngineConfig {
+    EngineConfig {
+        node_id: node.to_owned(),
+        ..EngineConfig::default()
+    }
+}
+
+/// What committing `output` in memory gives, by
+/// [`CommitUnit::commit`]: what a mirror must show once it has watched
+/// the same output being committed to the store.
+pub fn reference_of(inputs: CycleInputs, output: &CycleOutput) -> Reference {
+    let now = inputs.now;
+    let mut reference = Reference {
+        snapshot: inputs.snapshot,
+        specs: inputs.workloads,
+        queues: inputs.queues,
+        quota: inputs.quota,
+        history: inputs.history,
+        carry: inputs.carry,
+        started: BTreeMap::new(),
+    };
+    for unit in &output.units {
+        let revision = reference.snapshot.revision().checked_next().unwrap();
+        reference.snapshot = unit
+            .commit(
+                &reference.snapshot,
+                &mut reference.queues,
+                &mut reference.quota,
+                &mut reference.history,
+                revision,
+                now,
+            )
+            .unwrap_or_else(|error| panic!("unit {} did not commit: {error}", unit.seq));
+        for op in &unit.queue_ops {
+            if let QueueOp::Finish { workload, .. } | QueueOp::Withdraw { workload } = op {
+                reference.specs.remove(workload);
+            }
+        }
+        if let (DecisionKind::Rejected, Some(workload)) = (unit.kind, &unit.workload) {
+            let known = reference.queues.pending().contains_key(workload)
+                || reference.queues.running().contains_key(workload);
+            if !known {
+                reference.specs.remove(workload);
+            }
+        }
+    }
+    reference.carry = output.carry.clone();
+    reference
+}
+
+impl Driver {
+    /// Runs one cycle on the mirror's inputs and commits its output
+    /// with the engine's own [`commit_cycle`], as the leader `elector`.
+    /// Returns the output, what the same commit gives in memory, and
+    /// the engine's report; the mirror has not been caught up yet.
+    pub fn engine_cycle(
+        &mut self,
+        elector: &mut Elector,
+        metrics: &EngineMetrics,
+        signals: Vec<Signal>,
+    ) -> (CycleOutput, Reference, CommitReport) {
+        let inputs = self.inputs(signals);
+        inputs
+            .validate()
+            .expect("the mirror's inputs are consistent");
+        let output = self.scheduler.run(inputs.clone()).expect("the cycle runs");
+        output.validate().unwrap();
+        let reference = reference_of(inputs, &output);
+        let report = commit_cycle(&*self.store, self.feed.mirror(), elector, &output, metrics);
+        for unit in &output.units {
+            *self.totals.by_kind.entry(unit.kind).or_default() += 1;
+        }
+        self.totals.units += report.committed.len();
+        self.now += 1_000;
+        (output, reference, report)
+    }
+}
+
+/// The signals that move every allocation of `mirror` one step on:
+/// fabric ready, bound, started, and released for those being
+/// released.
+pub fn progress_of(mirror: &Mirror) -> Vec<Signal> {
+    let mut signals = Vec::new();
+    for (id, allocation) in mirror.snapshot.allocations().iter() {
+        let allocation_id = id.clone();
+        signals.push(match allocation.state() {
+            AllocationState::Committed => Signal::FabricReady {
+                allocation: allocation_id,
+            },
+            AllocationState::FabricReady => Signal::Bound {
+                allocation: allocation_id,
+            },
+            AllocationState::Bound => Signal::Started {
+                allocation: allocation_id,
+            },
+            AllocationState::Releasing => Signal::ReleaseConfirmed {
+                allocation: allocation_id,
+            },
+            _ => continue,
+        });
+    }
+    signals
+}
+
+/// The workloads of `mirror` whose allocation is Running, in ID order.
+pub fn running_of(mirror: &Mirror) -> Vec<WorkloadId> {
+    mirror
+        .queues
+        .running()
+        .iter()
+        .filter(|(_, run)| {
+            mirror
+                .snapshot
+                .allocation(&run.allocation)
+                .is_some_and(|found| found.state() == AllocationState::Running)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// One engine of a test, with the sink its notices go to.
+pub struct Node {
+    pub core: EngineCore,
+    pub sink: Arc<CollectingSink>,
+    pub name: String,
+}
+
+impl Node {
+    /// An engine called `name` on `store`.
+    pub fn new(store: Arc<dyn KvStore>, name: &str) -> Self {
+        Self::with(store, engine_config(name))
+    }
+
+    pub fn with(store: Arc<dyn KvStore>, config: EngineConfig) -> Self {
+        let sink = Arc::new(CollectingSink::new());
+        let name = config.node_id.clone();
+        let core = EngineCore::open(config, store, sink.clone()).unwrap();
+        Self { core, sink, name }
+    }
+
+    pub fn step(&mut self, now: u64) -> StepReport {
+        self.core
+            .step(at(now))
+            .unwrap_or_else(|error| panic!("{}: the step failed: {error}", self.name))
+    }
+
+    pub fn leads(&self) -> bool {
+        self.core.leader_state().is_leader()
+    }
+}
+
+/// The world around the engines of a test: the store, the time, and
+/// the workloads handed in.
+pub struct World {
+    pub store: Arc<MemoryStore>,
+    pub queues: Vec<Queue>,
+    pub now: u64,
+    pub rng: Rng,
+    next_id: u32,
+    /// Every workload handed in, with the GPUs it asked for.
+    pub submitted: BTreeMap<WorkloadId, u32>,
+    priorities: PriorityRegistry,
+    registry: QueueRegistry,
+}
+
+impl World {
+    /// A bootstrapped HGX pod, at [`NOW`].
+    pub fn new(sus: u32, nodes_per_su: u32) -> Self {
+        let (store, queues) = bootstrapped(sus, nodes_per_su);
+        Self {
+            store,
+            priorities: PriorityRegistry::new(classes()).unwrap(),
+            registry: QueueRegistry::new(queues.clone(), vec![tenant()]).unwrap(),
+            queues,
+            now: NOW,
+            rng: Rng(0x2048_0BE4C4),
+            next_id: 0,
+            submitted: BTreeMap::new(),
+        }
+    }
+
+    pub fn node(&self, name: &str) -> Node {
+        Node::new(self.store.clone(), name)
+    }
+
+    /// Hands in one workload through the engine's own submission.
+    pub fn submit_spec(&mut self, spec: Workload) -> WorkloadId {
+        let id = spec.id().clone();
+        let gpus = spec.total_gpus();
+        submit_with(
+            &*self.store,
+            &self.priorities,
+            &self.registry,
+            &BTreeSet::from([H100]),
+            spec,
+            at(self.now),
+        )
+        .unwrap();
+        self.submitted.insert(id.clone(), gpus);
+        id
+    }
+
+    /// Hands in `count` workloads of the benchmark mix: training gangs
+    /// of 8 to `max_gang` GPUs, batch jobs of one to eight, inference
+    /// services of two to sixteen replicas of two GPUs.
+    pub fn submit(&mut self, count: usize, class: &str, max_gang: u32) -> Vec<WorkloadId> {
+        let gangs: Vec<u32> = [8, 8, 16, 16, 32, 64, 128, 256]
+            .into_iter()
+            .filter(|&gang| gang <= max_gang)
+            .collect();
+        (0..count)
+            .map(|_| {
+                let id = format!("w{}", self.next_id);
+                self.next_id += 1;
+                let queue = self.rng.pick(&["a", "b"]);
+                let (kind, replicas, per_replica) = match self.rng.below(10) {
+                    0..=4 if !gangs.is_empty() => {
+                        (WorkloadKind::Training, self.rng.pick(&gangs), 1)
+                    }
+                    0..=7 => (WorkloadKind::Batch, 1 + self.rng.below(8), 1),
+                    _ => (WorkloadKind::Inference, 2 + self.rng.below(15), 2),
+                };
+                self.submit_spec(spec(
+                    &id,
+                    queue,
+                    class,
+                    kind,
+                    replicas,
+                    per_replica,
+                    self.now,
+                ))
+            })
+            .collect()
+    }
+
+    /// The store as a fresh load shows it.
+    pub fn load(&self) -> Mirror {
+        load(&self.store)
+    }
+}
+
+/// Checks everything that must hold of a store engines commit to,
+/// whatever happened to the engines. Returns the freshly loaded mirror
+/// it checked.
+///
+/// * The store loads, and the mirror is sound: indexes, queues and
+///   quota follow from what is stored, and the GPU claims are exactly
+///   the GPUs of the allocations that hold hardware. No GPU is held
+///   twice: a snapshot refuses to load one that is.
+/// * A cycle accepts the store as its inputs, once the carried state
+///   is pruned the way an engine prunes it.
+/// * Every workload handed in is there, in exactly one state, and has
+///   at most one allocation that has not ended.
+pub fn assert_store_sound(world: &World) -> Mirror {
+    let mirror = world.load();
+    assert_eq!(mirror.check(), Vec::<String>::new(), "the stored state");
+    assert_eq!(mirror.claim_mismatches(), Vec::new());
+
+    let mut inputs = mirror.cycle_inputs(Vec::new(), at(u64::MAX / 2), Epoch::new(1), 1);
+    topsched_engine::commit::prune_carry(&mut inputs.carry, &inputs.snapshot, &inputs.queues);
+    assert_eq!(
+        inputs.inconsistencies(),
+        Vec::new(),
+        "the inputs of a cycle"
+    );
+
+    for id in world.submitted.keys() {
+        assert!(mirror.records.contains_key(id), "workload {id} is lost");
+    }
+    let mut live: BTreeMap<&WorkloadId, usize> = BTreeMap::new();
+    for allocation in mirror.snapshot.allocations().values() {
+        if !allocation.state().is_terminal() {
+            *live.entry(allocation.workload()).or_default() += 1;
+        }
+    }
+    for (workload, count) in live {
+        assert_eq!(count, 1, "workload {workload} has {count} live allocations");
+    }
+    mirror
+}
+
+// ---------------------------------------------------------------------
+// A store that can be interrupted, or die
+// ---------------------------------------------------------------------
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use topsched_engine::topsched_store::traits::RangePage;
+use topsched_engine::topsched_store::txn::TxnResponse;
+use topsched_engine::topsched_store::watch::WatchStream;
+use topsched_engine::topsched_store::{KeyValue, LeaseId, Result as StoreResult, StoreError};
+
+/// What a test does to the store just before one of its transactions.
+pub type TxnHook = Box<dyn FnMut(&MemoryStore) + Send>;
+
+/// A handle to a store through which a test can get in between an
+/// engine's transactions, or cut the engine off: once dead, every call
+/// through this handle fails, as for a process that has lost its
+/// store. The store behind it lives on.
+pub struct FaultyStore {
+    pub inner: Arc<MemoryStore>,
+    txns: AtomicU64,
+    die_at: AtomicU64,
+    dead: AtomicBool,
+    hooks: Mutex<Vec<(u64, TxnHook)>>,
+}
+
+impl FaultyStore {
+    pub fn new(inner: Arc<MemoryStore>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            txns: AtomicU64::new(0),
+            die_at: AtomicU64::new(u64::MAX),
+            dead: AtomicBool::new(false),
+            hooks: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// How many transactions were sent through this handle.
+    pub fn txns(&self) -> u64 {
+        self.txns.load(Ordering::SeqCst)
+    }
+
+    /// The handle dies at its `nth` transaction from now, counted from
+    /// one: that transaction and every call after it fail, and the
+    /// store is not touched by them.
+    pub fn die_at_txn(&self, nth: u64) {
+        self.die_at.store(self.txns() + nth, Ordering::SeqCst);
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.dead.load(Ordering::SeqCst)
+    }
+
+    /// Runs `hook` on the store just before the `nth` transaction from
+    /// now, counted from one.
+    pub fn before_txn(&self, nth: u64, hook: impl FnMut(&MemoryStore) + Send + 'static) {
+        self.hooks
+            .lock()
+            .unwrap()
+            .push((self.txns() + nth, Box::new(hook)));
+    }
+
+    fn alive(&self) -> StoreResult<()> {
+        if self.is_dead() {
+            Err(StoreError::Backend("the store is unreachable".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl KvStore for FaultyStore {
+    fn current_revision(&self) -> Revision {
+        self.inner.current_revision()
+    }
+    fn compacted_revision(&self) -> Revision {
+        self.inner.compacted_revision()
+    }
+    fn get(&self, key: &[u8], at: Option<Revision>) -> StoreResult<Option<KeyValue>> {
+        self.alive()?;
+        self.inner.get(key, at)
+    }
+    fn range(
+        &self,
+        prefix: &[u8],
+        at: Option<Revision>,
+        after_key: Option<&[u8]>,
+        limit: u32,
+    ) -> StoreResult<RangePage> {
+        self.alive()?;
+        self.inner.range(prefix, at, after_key, limit)
+    }
+    fn txn(&self, req: TxnRequest) -> StoreResult<TxnResponse> {
+        self.alive()?;
+        let nth = self.txns.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut due = Vec::new();
+        {
+            let mut hooks = self.hooks.lock().unwrap();
+            let mut index = 0;
+            while index < hooks.len() {
+                if hooks[index].0 == nth {
+                    due.push(hooks.remove(index).1);
+                } else {
+                    index += 1;
+                }
+            }
+        }
+        for mut hook in due {
+            hook(&self.inner);
+        }
+        if nth >= self.die_at.load(Ordering::SeqCst) {
+            self.dead.store(true, Ordering::SeqCst);
+        }
+        self.alive()?;
+        self.inner.txn(req)
+    }
+    fn watch(&self, prefix: &[u8], from_revision: Revision) -> StoreResult<WatchStream> {
+        self.alive()?;
+        self.inner.watch(prefix, from_revision)
+    }
+    fn compact(&self, revision: Revision) -> StoreResult<()> {
+        self.alive()?;
+        self.inner.compact(revision)
+    }
+    fn lease_grant(&self, ttl: DurationMs, now: Timestamp) -> StoreResult<LeaseId> {
+        self.alive()?;
+        self.inner.lease_grant(ttl, now)
+    }
+    fn lease_keepalive(&self, id: LeaseId, now: Timestamp) -> StoreResult<Timestamp> {
+        self.alive()?;
+        self.inner.lease_keepalive(id, now)
+    }
+    fn lease_revoke(&self, id: LeaseId) -> StoreResult<()> {
+        self.alive()?;
+        self.inner.lease_revoke(id)
+    }
+    fn expire_leases(&self, now: Timestamp) -> StoreResult<Vec<LeaseId>> {
+        self.alive()?;
+        self.inner.expire_leases(now)
+    }
+    fn request_progress(&self) {
+        self.inner.request_progress();
+    }
+}

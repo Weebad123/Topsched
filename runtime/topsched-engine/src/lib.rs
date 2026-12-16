@@ -22,7 +22,9 @@
 //! | [`leader`] | [`Elector`]: the leader lease, the epoch of a term and the fence every commit carries. |
 //! | [`snapshot_feed`] | [`Mirror`]: the copy of the store a cycle reads, loaded once and kept current by a watch. |
 //! | [`triggers`] | [`TriggerPolicy`]: when a cycle runs. |
-//! | [`commit`], [`lifecycle_driver`], [`engine`] | The rest of the running engine. Not written yet. |
+//! | [`commit`] | [`commit_cycle`]: each unit of a cycle's output as one fenced store transaction. |
+//! | [`lifecycle_driver`] | [`SignalInbox`], [`NoticeSink`], [`submit_workload`] and [`bootstrap`]: signals in, notices out, workloads in. |
+//! | [`engine`] | [`EngineCore`], the engine as a step-driven state machine, and [`Engine`], which runs it. |
 //!
 //! # Errors
 //!
@@ -53,16 +55,19 @@ pub mod leader;
 pub mod snapshot_feed;
 pub mod triggers;
 
-/// Committing commit units to the store. Not written yet.
 pub mod commit;
-/// The engine itself. Not written yet.
 pub mod engine;
-/// Driving workload lifecycles. Not written yet.
 pub mod lifecycle_driver;
 
 pub use crate::clock::{FixedClock, ManualClock, SharedClock, SystemClock};
+pub use crate::commit::{build_txn, commit_cycle, CommitReport};
 pub use crate::config::EngineConfig;
+pub use crate::engine::{open_store, Engine, EngineCore, EngineHandle, EngineStatus, StepReport};
 pub use crate::leader::{reap, Elector, LeaderRecord, LeaderState};
+pub use crate::lifecycle_driver::{
+    bootstrap, submit_workload, withdraw_workload, BroadcastSink, CollectingSink, NoticeId,
+    NoticeSink, SignalInbox,
+};
 pub use crate::shutdown::{install_signal_handlers, Shutdown, ShutdownPlan, ShutdownReport};
 pub use crate::snapshot_feed::{Mirror, MirrorChange, MirrorFeed, WorkloadRecord, WorkloadStatus};
 pub use crate::telemetry::{init_tracing, EngineMetrics, TelemetryGuard};
@@ -107,6 +112,12 @@ pub enum EngineError {
     /// The engine is shutting down and takes no more work.
     #[error("the engine is shutting down")]
     Shutdown,
+
+    /// A request was refused as it stands: a workload that does not
+    /// fit the cluster's queues or is already there, a signal there is
+    /// no room for. Says why. Nothing was changed.
+    #[error("refused: {0}")]
+    Refused(String),
 
     /// Logging, tracing or metrics could not be set up; says why.
     #[error("telemetry failed: {0}")]
