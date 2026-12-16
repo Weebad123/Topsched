@@ -1,5 +1,6 @@
 [package]
 name = "topsched-engine"
+description = "The runtime of topsched: mirrors the store into cycle inputs, holds the leader lease, runs cycles and commits their decisions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,3 +9,30 @@ publish.workspace = true
 [dependencies]
 topsched-core = { path = "../../core/topsched-core" }
 topsched-store = { path = "../topsched-store" }
+prometheus-client = "0.26"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", default-features = false }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# Only with the `otel` feature.
+opentelemetry = { version = "0.33", optional = true }
+opentelemetry_sdk = { version = "0.33", optional = true, features = ["rt-tokio"] }
+opentelemetry-otlp = { version = "0.33", optional = true, default-features = false, features = ["trace", "grpc-tonic"] }
+tracing-opentelemetry = { version = "0.34", optional = true }
+
+[dev-dependencies]
+proptest = "1.12.0"
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time", "test-util"] }
+
+[features]
+# Exports spans to an OTLP collector when `telemetry.otel_endpoint` is set.
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:tracing-opentelemetry",
+]
