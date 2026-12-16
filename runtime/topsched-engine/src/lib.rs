@@ -19,7 +19,10 @@
 //! | [`clock`] | [`SystemClock`], the wall clock, beside the core's manual and fixed clocks. |
 //! | [`telemetry`] | [`init_tracing`] and [`EngineMetrics`]: logs, traces and the Prometheus metrics. |
 //! | [`shutdown`] | [`Shutdown`] and [`ShutdownPlan`]: stopping the engine's tasks, in order and within a grace period. |
-//! | [`snapshot_feed`], [`leader`], [`triggers`], [`commit`], [`lifecycle_driver`], [`engine`] | The parts of the running engine. Not written yet. |
+//! | [`leader`] | [`Elector`]: the leader lease, the epoch of a term and the fence every commit carries. |
+//! | [`snapshot_feed`] | [`Mirror`]: the copy of the store a cycle reads, loaded once and kept current by a watch. |
+//! | [`triggers`] | [`TriggerPolicy`]: when a cycle runs. |
+//! | [`commit`], [`lifecycle_driver`], [`engine`] | The rest of the running engine. Not written yet. |
 //!
 //! # Errors
 //!
@@ -46,23 +49,24 @@ pub mod config;
 pub mod shutdown;
 pub mod telemetry;
 
+pub mod leader;
+pub mod snapshot_feed;
+pub mod triggers;
+
 /// Committing commit units to the store. Not written yet.
 pub mod commit;
 /// The engine itself. Not written yet.
 pub mod engine;
-/// The leader lease. Not written yet.
-pub mod leader;
 /// Driving workload lifecycles. Not written yet.
 pub mod lifecycle_driver;
-/// Mirroring the store into cycle inputs. Not written yet.
-pub mod snapshot_feed;
-/// Deciding when a cycle runs. Not written yet.
-pub mod triggers;
 
 pub use crate::clock::{FixedClock, ManualClock, SharedClock, SystemClock};
 pub use crate::config::EngineConfig;
+pub use crate::leader::{reap, Elector, LeaderRecord, LeaderState};
 pub use crate::shutdown::{install_signal_handlers, Shutdown, ShutdownPlan, ShutdownReport};
+pub use crate::snapshot_feed::{Mirror, MirrorChange, MirrorFeed, WorkloadRecord, WorkloadStatus};
 pub use crate::telemetry::{init_tracing, EngineMetrics, TelemetryGuard};
+pub use crate::triggers::{TriggerPolicy, TriggerReason};
 
 /// Why the engine refused something or could not go on.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
