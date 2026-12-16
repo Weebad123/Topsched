@@ -34,3 +34,7 @@ prost-types = "0.14"
 protox = "0.10"
 tempfile = "3"
 tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }
+# The mirror test reads the core's types through serde, the topology specs
+# included.
+serde = "1"
+topsched-topology = { path = "../../core/topsched-topology" }

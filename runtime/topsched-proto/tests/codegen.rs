@@ -72,36 +72,89 @@ fn eq_derives(code: &str, name: &str) -> Option<usize> {
 // The plan
 // ---------------------------------------------------------------------
 
+/// Every message of `fds`, nested ones included, by fully qualified name.
+fn all_messages(fds: &FileDescriptorSet) -> BTreeSet<String> {
+    fn walk(scope: &str, messages: &[prost_types::DescriptorProto], into: &mut BTreeSet<String>) {
+        for message in messages {
+            let name = format!("{scope}.{}", message.name());
+            walk(&name, &message.nested_type, into);
+            into.insert(name);
+        }
+    }
+    let mut all = BTreeSet::new();
+    for file in &fds.file {
+        walk(
+            &format!(".{}", file.package()),
+            &file.message_type,
+            &mut all,
+        );
+    }
+    all
+}
+
 #[test]
-fn the_apis_shared_messages_all_derive_and_prost_misses_the_lists() {
+fn every_api_message_derives_eq_and_hash_by_exactly_one_route() {
     let fds = FileDescriptorSet::decode(topsched_proto::FILE_DESCRIPTOR_SET).unwrap();
     let plan = codegen::eq_hash_plan(&fds);
-    let all = names(&[
-        ".topsched.v1.ErrorDetail",
-        ".topsched.v1.Label",
-        ".topsched.v1.PageInfo",
-        ".topsched.v1.PageRequest",
-        ".topsched.v1.Reason",
-        ".topsched.v1.ReasonTrail",
-    ]);
+    let all = all_messages(&fds);
+    // The schema has no float and no map, so everything derives.
     assert_eq!(plan.derivable, all);
     assert!(plan.refused.is_empty(), "{:?}", plan.refused);
-    // prost derives for what has no repeated message field; the two
-    // lists of reasons get the attribute.
+
+    // Each message derives through prost, through its own attribute, or
+    // through the attribute of a message around it: one route, never two.
+    assert!(plan.by_prost.is_disjoint(&plan.message_attributes));
+    for name in &all {
+        let mut routes = usize::from(plan.by_prost.contains(name));
+        let mut scope = name.as_str();
+        while let Some((outer, _)) = scope.rsplit_once('.') {
+            routes += usize::from(plan.message_attributes.contains(scope));
+            scope = outer;
+        }
+        assert_eq!(routes, 1, "{name} derives by {routes} routes");
+    }
+
+    // Spot checks, by prost's rule: a repeated message field, or a message
+    // that holds one, needs the attribute; scalars, repeated scalars and
+    // single derivable messages do not.
+    for by_prost in [
+        ".topsched.v1.Reason",
+        ".topsched.v1.Label",
+        ".topsched.v1.GpuModel",
+        ".topsched.v1.Node",
+        ".topsched.v1.Link",
+        ".topsched.v1.HealthRecord",
+        ".topsched.v1.GeneratorSpec",
+        ".topsched.v1.GpuSlice",
+        ".topsched.v1.GpuSlice.Whole",
+        ".topsched.v1.ParallelismShape",
+    ] {
+        assert!(plan.by_prost.contains(by_prost), "{by_prost}");
+    }
+    for attributed in [
+        ".topsched.v1.ReasonTrail",
+        ".topsched.v1.ErrorDetail",
+        ".topsched.v1.ExplicitTopology",
+        ".topsched.v1.TopologySpec",
+        ".topsched.v1.CommProfile",
+        ".topsched.v1.Constraints",
+        ".topsched.v1.Workload",
+        ".topsched.v1.WorkloadView",
+        ".topsched.v1.Queue",
+        ".topsched.v1.TopologySummary",
+        // Holds a CommProfile, which holds a list of entries.
+        ".topsched.v1.RoleSet",
+    ] {
+        assert!(plan.message_attributes.contains(attributed), "{attributed}");
+    }
+    // A oneof gets the attribute exactly when a member needs it.
     assert_eq!(
-        plan.by_prost,
+        plan.oneof_attributes,
         names(&[
-            ".topsched.v1.Label",
-            ".topsched.v1.PageInfo",
-            ".topsched.v1.PageRequest",
-            ".topsched.v1.Reason",
+            ".topsched.v1.GpuSelector.kind",
+            ".topsched.v1.TopologySpec.kind"
         ])
     );
-    assert_eq!(
-        plan.message_attributes,
-        names(&[".topsched.v1.ErrorDetail", ".topsched.v1.ReasonTrail"])
-    );
-    assert!(plan.oneof_attributes.is_empty());
 }
 
 #[test]
@@ -352,18 +405,73 @@ fn the_build_wrote_the_descriptor_where_the_crate_reads_it() {
     assert_eq!(fresh.encode_to_vec(), written);
 }
 
+/// Every struct and enum the generated `code` declares, at any depth of
+/// nesting, with how many times it derives `Eq`.
+fn every_eq_derive(code: &str) -> Vec<(String, usize)> {
+    let mut found = Vec::new();
+    let mut attributes: Vec<String> = Vec::new();
+    let mut open = 0i32;
+    for line in code.lines().map(str::trim) {
+        if open > 0 || line.starts_with("#[") {
+            if open == 0 {
+                attributes.push(String::new());
+            }
+            attributes
+                .last_mut()
+                .expect("an attribute was started")
+                .push_str(line);
+            open += line.matches('[').count() as i32 - line.matches(']').count() as i32;
+            continue;
+        }
+        if line.starts_with("///") {
+            continue;
+        }
+        let declared = ["pub struct ", "pub enum "]
+            .iter()
+            .find_map(|keyword| line.strip_prefix(keyword))
+            .and_then(|rest| rest.strip_suffix(" {").or_else(|| rest.strip_suffix(" {}")));
+        if let Some(name) = declared {
+            let count = attributes
+                .iter()
+                .filter_map(|a| {
+                    a.strip_prefix("#[derive(")
+                        .and_then(|r| r.strip_suffix(")]"))
+                })
+                .flat_map(|items| items.split(','))
+                .filter(|item| item.trim() == "Eq")
+                .count();
+            found.push((name.to_owned(), count));
+        }
+        attributes.clear();
+    }
+    found
+}
+
 #[test]
-fn the_build_derives_eq_once_on_every_shared_message() {
+fn the_build_derives_eq_exactly_once_on_every_generated_type() {
     let code = std::fs::read_to_string(Path::new(env!("OUT_DIR")).join("topsched.v1.rs")).unwrap();
+    let found = every_eq_derive(&code);
+    let fds = FileDescriptorSet::decode(topsched_proto::FILE_DESCRIPTOR_SET).unwrap();
+    // One struct per message, and more for enums and oneofs.
+    assert!(
+        found.len() > all_messages(&fds).len(),
+        "{} types",
+        found.len()
+    );
+    let wrong: Vec<&(String, usize)> = found.iter().filter(|(_, count)| *count != 1).collect();
+    assert!(
+        wrong.is_empty(),
+        "types that do not derive Eq exactly once: {wrong:?}"
+    );
     for name in [
         "Reason",
         "ReasonTrail",
-        "Label",
-        "PageRequest",
-        "PageInfo",
-        "ErrorDetail",
+        "Workload",
+        "TopologySpec",
+        "Kind",
+        "Whole",
     ] {
-        assert_eq!(eq_derives(&code, name), Some(1), "{name}");
+        assert!(found.iter().any(|(found, _)| found == name), "{name}");
     }
 }
 

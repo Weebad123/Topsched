@@ -10,8 +10,9 @@
 //! * a recorded file, message, enum, service or RPC stays, in the same
 //!   file, with the same request, response and streaming;
 //! * anything new must be added to the lock, which is append-only: run
-//!   `TOPSCHED_UPDATE_SCHEMA_LOCK=1 cargo test -p topsched-proto --test
-//!   schema_lock`, which appends the new lines and never touches the old.
+//!   `UPDATE_SCHEMA_LOCK=1 cargo test -p topsched-proto --test schema_lock`
+//!   (or `TOPSCHED_UPDATE_SCHEMA_LOCK=1`), which appends the new lines and
+//!   never touches the old.
 //!
 //! The lock enforces the rules of `buf breaking` with the FILE rule set
 //! that matter for the wire, without buf.
@@ -23,6 +24,17 @@ use std::path::Path;
 use schema::{api, check_lock, compile, lock_lines, LockReport, PACKAGE};
 
 const UPDATE: &str = "TOPSCHED_UPDATE_SCHEMA_LOCK";
+
+/// The same, under its short name.
+const UPDATE_SHORT: &str = "UPDATE_SCHEMA_LOCK";
+
+/// Whether the lock is to be updated: either name set to anything but
+/// empty or `0`.
+fn updating() -> bool {
+    [UPDATE, UPDATE_SHORT]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty() && value != "0"))
+}
 
 const HEADER: &str = "\
 # The schema lock of topsched.v1. Append-only: see tests/schema_lock.rs.
@@ -49,7 +61,7 @@ fn the_api_keeps_to_its_lock() {
     if report.new_lines.is_empty() {
         return;
     }
-    if std::env::var_os(UPDATE).is_some() {
+    if updating() {
         let mut text = if lock.is_empty() {
             HEADER.to_owned()
         } else {

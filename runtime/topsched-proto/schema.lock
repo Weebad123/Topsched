@@ -67,3 +67,346 @@ value	.topsched.v1.ErrorCode.ERROR_CODE_NOT_LEADER	5
 value	.topsched.v1.ErrorCode.ERROR_CODE_CONFLICT	6
 value	.topsched.v1.ErrorCode.ERROR_CODE_RESOURCE_EXHAUSTED	7
 value	.topsched.v1.ErrorCode.ERROR_CODE_INTERNAL	8
+file	topsched/v1/topology.proto
+message	.topsched.v1.GpuModel	topsched/v1/topology.proto
+field	.topsched.v1.GpuModel.known	1	singular	enum .topsched.v1.KnownGpuModel	oneof kind
+field	.topsched.v1.GpuModel.other	2	singular	string	oneof kind
+message	.topsched.v1.GpuSpec	topsched/v1/topology.proto
+field	.topsched.v1.GpuSpec.model	1	singular	message .topsched.v1.GpuModel	-
+field	.topsched.v1.GpuSpec.memory_mib	2	singular	uint64	-
+field	.topsched.v1.GpuSpec.nvlink_bandwidth_mbps	3	singular	uint64	-
+field	.topsched.v1.GpuSpec.mig_capable	4	singular	bool	-
+message	.topsched.v1.MigProfile	topsched/v1/topology.proto
+field	.topsched.v1.MigProfile.name	1	singular	string	-
+field	.topsched.v1.MigProfile.compute_slices	2	singular	uint32	-
+field	.topsched.v1.MigProfile.memory_mib	3	singular	uint64	-
+message	.topsched.v1.Endpoint	topsched/v1/topology.proto
+field	.topsched.v1.Endpoint.gpu_id	1	singular	uint32	oneof kind
+field	.topsched.v1.Endpoint.nic_id	2	singular	uint32	oneof kind
+field	.topsched.v1.Endpoint.switch_id	3	singular	uint32	oneof kind
+message	.topsched.v1.Domain	topsched/v1/topology.proto
+field	.topsched.v1.Domain.id	1	singular	uint32	-
+field	.topsched.v1.Domain.level	2	singular	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.Domain.parent_id	3	optional	uint32	-
+field	.topsched.v1.Domain.name	4	singular	string	-
+field	.topsched.v1.Domain.labels	5	repeated	message .topsched.v1.Label	-
+message	.topsched.v1.Gpu	topsched/v1/topology.proto
+field	.topsched.v1.Gpu.id	1	singular	uint32	-
+field	.topsched.v1.Gpu.node_id	2	singular	uint32	-
+field	.topsched.v1.Gpu.spec	3	singular	message .topsched.v1.GpuSpec	-
+field	.topsched.v1.Gpu.nvlink_domain_id	4	singular	uint32	-
+field	.topsched.v1.Gpu.pcie_switch_id	5	singular	uint32	-
+field	.topsched.v1.Gpu.numa_node	6	singular	uint32	-
+message	.topsched.v1.Nic	topsched/v1/topology.proto
+field	.topsched.v1.Nic.id	1	singular	uint32	-
+field	.topsched.v1.Nic.node_id	2	singular	uint32	-
+field	.topsched.v1.Nic.rail_id	3	singular	uint32	-
+field	.topsched.v1.Nic.plane_id	4	singular	uint32	-
+field	.topsched.v1.Nic.pcie_switch_id	5	singular	uint32	-
+field	.topsched.v1.Nic.numa_node	6	singular	uint32	-
+field	.topsched.v1.Nic.bandwidth_mbps	7	singular	uint64	-
+message	.topsched.v1.Node	topsched/v1/topology.proto
+field	.topsched.v1.Node.id	1	singular	uint32	-
+field	.topsched.v1.Node.domain_id	2	singular	uint32	-
+field	.topsched.v1.Node.gpu_ids	3	repeated	uint32	-
+field	.topsched.v1.Node.nic_ids	4	repeated	uint32	-
+message	.topsched.v1.Switch	topsched/v1/topology.proto
+field	.topsched.v1.Switch.id	1	singular	uint32	-
+field	.topsched.v1.Switch.role	2	singular	enum .topsched.v1.SwitchRole	-
+field	.topsched.v1.Switch.plane_id	3	optional	uint32	-
+field	.topsched.v1.Switch.domain_id	4	singular	uint32	-
+message	.topsched.v1.Link	topsched/v1/topology.proto
+field	.topsched.v1.Link.id	1	singular	uint32	-
+field	.topsched.v1.Link.a	2	singular	message .topsched.v1.Endpoint	-
+field	.topsched.v1.Link.b	3	singular	message .topsched.v1.Endpoint	-
+field	.topsched.v1.Link.kind	4	singular	enum .topsched.v1.LinkKind	-
+field	.topsched.v1.Link.bandwidth_mbps	5	singular	uint64	-
+field	.topsched.v1.Link.oversubscription_bp	6	singular	uint32	-
+message	.topsched.v1.LevelCount	topsched/v1/topology.proto
+field	.topsched.v1.LevelCount.level	1	singular	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.LevelCount.count	2	singular	uint32	-
+message	.topsched.v1.GpuModelCount	topsched/v1/topology.proto
+field	.topsched.v1.GpuModelCount.model	1	singular	message .topsched.v1.GpuModel	-
+field	.topsched.v1.GpuModelCount.count	2	singular	uint32	-
+message	.topsched.v1.TopologySummary	topsched/v1/topology.proto
+field	.topsched.v1.TopologySummary.domain_count	1	singular	uint32	-
+field	.topsched.v1.TopologySummary.node_count	2	singular	uint32	-
+field	.topsched.v1.TopologySummary.gpu_count	3	singular	uint32	-
+field	.topsched.v1.TopologySummary.nic_count	4	singular	uint32	-
+field	.topsched.v1.TopologySummary.switch_count	5	singular	uint32	-
+field	.topsched.v1.TopologySummary.link_count	6	singular	uint32	-
+field	.topsched.v1.TopologySummary.levels	7	repeated	message .topsched.v1.LevelCount	-
+field	.topsched.v1.TopologySummary.gpu_models	8	repeated	message .topsched.v1.GpuModelCount	-
+message	.topsched.v1.FabricParams	topsched/v1/topology.proto
+field	.topsched.v1.FabricParams.nic_bandwidth_mbps	1	optional	uint64	-
+field	.topsched.v1.FabricParams.link_bandwidth_mbps	2	optional	uint64	-
+field	.topsched.v1.FabricParams.oversubscription_bp	3	optional	uint32	-
+field	.topsched.v1.FabricParams.link_kind	4	optional	enum .topsched.v1.LinkKind	-
+message	.topsched.v1.FatTreeParams	topsched/v1/topology.proto
+field	.topsched.v1.FatTreeParams.k	1	optional	uint32	-
+field	.topsched.v1.FatTreeParams.gpus_per_node	2	optional	uint32	-
+field	.topsched.v1.FatTreeParams.gpu	3	singular	message .topsched.v1.GpuSpec	-
+field	.topsched.v1.FatTreeParams.fabric	4	singular	message .topsched.v1.FabricParams	-
+message	.topsched.v1.HgxSuperpodParams	topsched/v1/topology.proto
+field	.topsched.v1.HgxSuperpodParams.num_sus	1	optional	uint32	-
+field	.topsched.v1.HgxSuperpodParams.nodes_per_su	2	optional	uint32	-
+field	.topsched.v1.HgxSuperpodParams.gpus_per_node	3	optional	uint32	-
+field	.topsched.v1.HgxSuperpodParams.pcie_switches_per_node	4	optional	uint32	-
+field	.topsched.v1.HgxSuperpodParams.spines_per_rail	5	optional	uint32	-
+field	.topsched.v1.HgxSuperpodParams.gpu	6	singular	message .topsched.v1.GpuSpec	-
+field	.topsched.v1.HgxSuperpodParams.fabric	7	singular	message .topsched.v1.FabricParams	-
+message	.topsched.v1.Nvl72SuParams	topsched/v1/topology.proto
+field	.topsched.v1.Nvl72SuParams.num_sus	1	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.racks_per_su	2	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.trays_per_rack	3	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.gpus_per_tray	4	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.leaves_per_rail	5	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.spines_per_rail	6	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.cores_per_rail	7	optional	uint32	-
+field	.topsched.v1.Nvl72SuParams.gpu	8	singular	message .topsched.v1.GpuSpec	-
+field	.topsched.v1.Nvl72SuParams.fabric	9	singular	message .topsched.v1.FabricParams	-
+message	.topsched.v1.DualPlaneParams	topsched/v1/topology.proto
+field	.topsched.v1.DualPlaneParams.segments	1	optional	uint32	-
+field	.topsched.v1.DualPlaneParams.nodes_per_segment	2	optional	uint32	-
+field	.topsched.v1.DualPlaneParams.gpus_per_node	3	optional	uint32	-
+field	.topsched.v1.DualPlaneParams.aggs_per_plane	4	optional	uint32	-
+field	.topsched.v1.DualPlaneParams.gpu	5	singular	message .topsched.v1.GpuSpec	-
+field	.topsched.v1.DualPlaneParams.fabric	6	singular	message .topsched.v1.FabricParams	-
+message	.topsched.v1.GeneratorSpec	topsched/v1/topology.proto
+field	.topsched.v1.GeneratorSpec.fat_tree	1	singular	message .topsched.v1.FatTreeParams	oneof kind
+field	.topsched.v1.GeneratorSpec.hgx_superpod	2	singular	message .topsched.v1.HgxSuperpodParams	oneof kind
+field	.topsched.v1.GeneratorSpec.nvl72_su	3	singular	message .topsched.v1.Nvl72SuParams	oneof kind
+field	.topsched.v1.GeneratorSpec.dual_plane	4	singular	message .topsched.v1.DualPlaneParams	oneof kind
+message	.topsched.v1.DomainSpec	topsched/v1/topology.proto
+field	.topsched.v1.DomainSpec.name	1	singular	string	-
+field	.topsched.v1.DomainSpec.level	2	singular	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.DomainSpec.parent	3	optional	string	-
+field	.topsched.v1.DomainSpec.labels	4	repeated	message .topsched.v1.Label	-
+message	.topsched.v1.NodeSpec	topsched/v1/topology.proto
+field	.topsched.v1.NodeSpec.name	1	singular	string	-
+field	.topsched.v1.NodeSpec.domain	2	singular	string	-
+message	.topsched.v1.GpuSpecEntry	topsched/v1/topology.proto
+field	.topsched.v1.GpuSpecEntry.name	1	optional	string	-
+field	.topsched.v1.GpuSpecEntry.node	2	singular	string	-
+field	.topsched.v1.GpuSpecEntry.spec	3	singular	message .topsched.v1.GpuSpec	-
+field	.topsched.v1.GpuSpecEntry.nvlink_domain	4	singular	string	-
+field	.topsched.v1.GpuSpecEntry.pcie_switch	5	singular	string	-
+field	.topsched.v1.GpuSpecEntry.numa_node	6	singular	uint32	-
+message	.topsched.v1.NicSpec	topsched/v1/topology.proto
+field	.topsched.v1.NicSpec.name	1	singular	string	-
+field	.topsched.v1.NicSpec.node	2	singular	string	-
+field	.topsched.v1.NicSpec.rail	3	singular	uint32	-
+field	.topsched.v1.NicSpec.plane	4	singular	uint32	-
+field	.topsched.v1.NicSpec.pcie_switch	5	singular	string	-
+field	.topsched.v1.NicSpec.numa_node	6	singular	uint32	-
+field	.topsched.v1.NicSpec.bandwidth_mbps	7	singular	uint64	-
+message	.topsched.v1.SwitchSpec	topsched/v1/topology.proto
+field	.topsched.v1.SwitchSpec.name	1	singular	string	-
+field	.topsched.v1.SwitchSpec.role	2	singular	enum .topsched.v1.SwitchRole	-
+field	.topsched.v1.SwitchSpec.plane	3	optional	uint32	-
+field	.topsched.v1.SwitchSpec.domain	4	singular	string	-
+message	.topsched.v1.LinkSpec	topsched/v1/topology.proto
+field	.topsched.v1.LinkSpec.a	1	singular	string	-
+field	.topsched.v1.LinkSpec.b	2	singular	string	-
+field	.topsched.v1.LinkSpec.kind	3	singular	enum .topsched.v1.LinkKind	-
+field	.topsched.v1.LinkSpec.bandwidth_mbps	4	singular	uint64	-
+field	.topsched.v1.LinkSpec.oversubscription_bp	5	optional	uint32	-
+message	.topsched.v1.ExplicitTopology	topsched/v1/topology.proto
+field	.topsched.v1.ExplicitTopology.domains	1	repeated	message .topsched.v1.DomainSpec	-
+field	.topsched.v1.ExplicitTopology.nodes	2	repeated	message .topsched.v1.NodeSpec	-
+field	.topsched.v1.ExplicitTopology.gpus	3	repeated	message .topsched.v1.GpuSpecEntry	-
+field	.topsched.v1.ExplicitTopology.nics	4	repeated	message .topsched.v1.NicSpec	-
+field	.topsched.v1.ExplicitTopology.switches	5	repeated	message .topsched.v1.SwitchSpec	-
+field	.topsched.v1.ExplicitTopology.links	6	repeated	message .topsched.v1.LinkSpec	-
+message	.topsched.v1.TopologySpec	topsched/v1/topology.proto
+field	.topsched.v1.TopologySpec.generated	1	singular	message .topsched.v1.GeneratorSpec	oneof kind
+field	.topsched.v1.TopologySpec.explicit	2	singular	message .topsched.v1.ExplicitTopology	oneof kind
+message	.topsched.v1.ComponentRef	topsched/v1/topology.proto
+field	.topsched.v1.ComponentRef.gpu_id	1	singular	uint32	oneof kind
+field	.topsched.v1.ComponentRef.nic_id	2	singular	uint32	oneof kind
+field	.topsched.v1.ComponentRef.node_id	3	singular	uint32	oneof kind
+field	.topsched.v1.ComponentRef.link_id	4	singular	uint32	oneof kind
+field	.topsched.v1.ComponentRef.switch_id	5	singular	uint32	oneof kind
+field	.topsched.v1.ComponentRef.plane_id	6	singular	uint32	oneof kind
+field	.topsched.v1.ComponentRef.domain_id	7	singular	uint32	oneof kind
+message	.topsched.v1.HealthRecord	topsched/v1/topology.proto
+field	.topsched.v1.HealthRecord.component	1	singular	message .topsched.v1.ComponentRef	-
+field	.topsched.v1.HealthRecord.state	2	singular	enum .topsched.v1.HealthState	-
+field	.topsched.v1.HealthRecord.risk	3	singular	uint32	-
+field	.topsched.v1.HealthRecord.reasons	4	repeated	string	-
+field	.topsched.v1.HealthRecord.since_ms	5	singular	uint64	-
+enum	.topsched.v1.KnownGpuModel	topsched/v1/topology.proto
+value	.topsched.v1.KnownGpuModel.KNOWN_GPU_MODEL_UNSPECIFIED	0
+value	.topsched.v1.KnownGpuModel.KNOWN_GPU_MODEL_H100_SXM	1
+value	.topsched.v1.KnownGpuModel.KNOWN_GPU_MODEL_H200_SXM	2
+value	.topsched.v1.KnownGpuModel.KNOWN_GPU_MODEL_B200	3
+value	.topsched.v1.KnownGpuModel.KNOWN_GPU_MODEL_GB200	4
+value	.topsched.v1.KnownGpuModel.KNOWN_GPU_MODEL_B300	5
+enum	.topsched.v1.SwitchRole	topsched/v1/topology.proto
+value	.topsched.v1.SwitchRole.SWITCH_ROLE_UNSPECIFIED	0
+value	.topsched.v1.SwitchRole.SWITCH_ROLE_LEAF	1
+value	.topsched.v1.SwitchRole.SWITCH_ROLE_SPINE	2
+value	.topsched.v1.SwitchRole.SWITCH_ROLE_CORE	3
+value	.topsched.v1.SwitchRole.SWITCH_ROLE_NVSWITCH	4
+enum	.topsched.v1.LinkKind	topsched/v1/topology.proto
+value	.topsched.v1.LinkKind.LINK_KIND_UNSPECIFIED	0
+value	.topsched.v1.LinkKind.LINK_KIND_NVLINK	1
+value	.topsched.v1.LinkKind.LINK_KIND_INFINIBAND	2
+value	.topsched.v1.LinkKind.LINK_KIND_ETHERNET	3
+value	.topsched.v1.LinkKind.LINK_KIND_PCIE	4
+enum	.topsched.v1.HealthState	topsched/v1/topology.proto
+value	.topsched.v1.HealthState.HEALTH_STATE_UNSPECIFIED	0
+value	.topsched.v1.HealthState.HEALTH_STATE_HEALTHY	1
+value	.topsched.v1.HealthState.HEALTH_STATE_SUSPECT	2
+value	.topsched.v1.HealthState.HEALTH_STATE_DEGRADED	3
+value	.topsched.v1.HealthState.HEALTH_STATE_QUARANTINED	4
+value	.topsched.v1.HealthState.HEALTH_STATE_IN_REPAIR	5
+value	.topsched.v1.HealthState.HEALTH_STATE_BURN_IN	6
+enum	.topsched.v1.Placeability	topsched/v1/topology.proto
+value	.topsched.v1.Placeability.PLACEABILITY_UNSPECIFIED	0
+value	.topsched.v1.Placeability.PLACEABILITY_PLACEABLE	1
+value	.topsched.v1.Placeability.PLACEABILITY_AVOID	2
+value	.topsched.v1.Placeability.PLACEABILITY_EXCLUDED	3
+file	topsched/v1/workload.proto
+message	.topsched.v1.ParallelismShape	topsched/v1/workload.proto
+field	.topsched.v1.ParallelismShape.tp	1	singular	uint32	-
+field	.topsched.v1.ParallelismShape.pp	2	singular	uint32	-
+field	.topsched.v1.ParallelismShape.dp	3	singular	uint32	-
+field	.topsched.v1.ParallelismShape.ep	4	singular	uint32	-
+field	.topsched.v1.ParallelismShape.cp	5	singular	uint32	-
+message	.topsched.v1.CommEntry	topsched/v1/workload.proto
+field	.topsched.v1.CommEntry.dim	1	singular	enum .topsched.v1.ParallelDim	-
+field	.topsched.v1.CommEntry.collective	2	singular	enum .topsched.v1.Collective	-
+field	.topsched.v1.CommEntry.bytes_per_step	3	singular	uint64	-
+message	.topsched.v1.CommProfile	topsched/v1/workload.proto
+field	.topsched.v1.CommProfile.entries	1	repeated	message .topsched.v1.CommEntry	-
+message	.topsched.v1.GpuModelSet	topsched/v1/workload.proto
+field	.topsched.v1.GpuModelSet.models	1	repeated	message .topsched.v1.GpuModel	-
+message	.topsched.v1.GpuSelector	topsched/v1/workload.proto
+field	.topsched.v1.GpuSelector.model	1	singular	message .topsched.v1.GpuModel	oneof kind
+field	.topsched.v1.GpuSelector.any_of	2	singular	message .topsched.v1.GpuModelSet	oneof kind
+field	.topsched.v1.GpuSelector.min_memory_mib	3	singular	uint64	oneof kind
+message	.topsched.v1.GpuSlice	topsched/v1/workload.proto
+field	.topsched.v1.GpuSlice.whole	1	singular	message .topsched.v1.GpuSlice.Whole	oneof kind
+field	.topsched.v1.GpuSlice.mig	2	singular	message .topsched.v1.MigProfile	oneof kind
+message	.topsched.v1.GpuSlice.Whole	topsched/v1/workload.proto
+message	.topsched.v1.LabelSelector	topsched/v1/workload.proto
+field	.topsched.v1.LabelSelector.level	1	singular	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.LabelSelector.key	2	singular	string	-
+field	.topsched.v1.LabelSelector.value	3	singular	string	-
+message	.topsched.v1.DomainSelector	topsched/v1/workload.proto
+field	.topsched.v1.DomainSelector.by_id	1	singular	uint32	oneof kind
+field	.topsched.v1.DomainSelector.by_label	2	singular	message .topsched.v1.LabelSelector	oneof kind
+message	.topsched.v1.Constraints	topsched/v1/workload.proto
+field	.topsched.v1.Constraints.gpu	1	singular	message .topsched.v1.GpuSelector	-
+field	.topsched.v1.Constraints.slice	2	singular	message .topsched.v1.GpuSlice	-
+field	.topsched.v1.Constraints.require_domains	3	repeated	message .topsched.v1.DomainSelector	-
+field	.topsched.v1.Constraints.forbid_domains	4	repeated	message .topsched.v1.DomainSelector	-
+field	.topsched.v1.Constraints.plane_id	5	optional	uint32	-
+field	.topsched.v1.Constraints.isolation	6	singular	enum .topsched.v1.IsolationLevel	-
+field	.topsched.v1.Constraints.spread_across	7	optional	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.Constraints.min_firmware	8	optional	string	-
+message	.topsched.v1.Preferences	topsched/v1/workload.proto
+field	.topsched.v1.Preferences.bias	1	singular	enum .topsched.v1.PlacementBias	-
+field	.topsched.v1.Preferences.preferred_domains	2	repeated	message .topsched.v1.DomainSelector	-
+field	.topsched.v1.Preferences.max_oversubscribed_crossings	3	optional	uint32	-
+message	.topsched.v1.SparePolicy	topsched/v1/workload.proto
+field	.topsched.v1.SparePolicy.spares_per	1	optional	uint32	-
+field	.topsched.v1.SparePolicy.per_gpus	2	optional	uint32	-
+message	.topsched.v1.LifecyclePolicy	topsched/v1/workload.proto
+field	.topsched.v1.LifecyclePolicy.preemptible	1	singular	bool	-
+field	.topsched.v1.LifecyclePolicy.checkpoint_grace_ms	2	singular	uint64	-
+field	.topsched.v1.LifecyclePolicy.min_replicas	3	optional	uint32	-
+field	.topsched.v1.LifecyclePolicy.max_replicas	4	optional	uint32	-
+field	.topsched.v1.LifecyclePolicy.expected_runtime_ms	5	optional	uint64	-
+message	.topsched.v1.RoleSet	topsched/v1/workload.proto
+field	.topsched.v1.RoleSet.name	1	singular	string	-
+field	.topsched.v1.RoleSet.replicas	2	singular	uint32	-
+field	.topsched.v1.RoleSet.gpus_per_replica	3	singular	uint32	-
+field	.topsched.v1.RoleSet.shape	4	singular	message .topsched.v1.ParallelismShape	-
+field	.topsched.v1.RoleSet.comm	5	singular	message .topsched.v1.CommProfile	-
+message	.topsched.v1.Workload	topsched/v1/workload.proto
+field	.topsched.v1.Workload.id	1	singular	string	-
+field	.topsched.v1.Workload.tenant_id	2	singular	string	-
+field	.topsched.v1.Workload.project_id	3	singular	string	-
+field	.topsched.v1.Workload.queue_id	4	singular	string	-
+field	.topsched.v1.Workload.priority_class	5	singular	string	-
+field	.topsched.v1.Workload.kind	6	singular	enum .topsched.v1.WorkloadKind	-
+field	.topsched.v1.Workload.role_sets	7	repeated	message .topsched.v1.RoleSet	-
+field	.topsched.v1.Workload.constraints	8	singular	message .topsched.v1.Constraints	-
+field	.topsched.v1.Workload.preferences	9	singular	message .topsched.v1.Preferences	-
+field	.topsched.v1.Workload.spares	10	singular	message .topsched.v1.SparePolicy	-
+field	.topsched.v1.Workload.lifecycle	11	singular	message .topsched.v1.LifecyclePolicy	-
+field	.topsched.v1.Workload.submitted_at_ms	12	singular	uint64	-
+message	.topsched.v1.WorkloadStatus	topsched/v1/workload.proto
+field	.topsched.v1.WorkloadStatus.phase	1	singular	enum .topsched.v1.WorkloadPhase	-
+field	.topsched.v1.WorkloadStatus.allocation_id	2	optional	string	-
+field	.topsched.v1.WorkloadStatus.attempts	3	singular	uint32	-
+field	.topsched.v1.WorkloadStatus.pending_since_ms	4	optional	uint64	-
+field	.topsched.v1.WorkloadStatus.started_at_ms	5	optional	uint64	-
+field	.topsched.v1.WorkloadStatus.finished_at_ms	6	optional	uint64	-
+field	.topsched.v1.WorkloadStatus.last_reasons	7	singular	message .topsched.v1.ReasonTrail	-
+field	.topsched.v1.WorkloadStatus.rejected_reason	8	singular	message .topsched.v1.Reason	-
+message	.topsched.v1.WorkloadView	topsched/v1/workload.proto
+field	.topsched.v1.WorkloadView.spec	1	singular	message .topsched.v1.Workload	-
+field	.topsched.v1.WorkloadView.status	2	singular	message .topsched.v1.WorkloadStatus	-
+field	.topsched.v1.WorkloadView.revision	3	singular	uint64	-
+message	.topsched.v1.Tenant	topsched/v1/workload.proto
+field	.topsched.v1.Tenant.id	1	singular	string	-
+field	.topsched.v1.Tenant.display_name	2	singular	string	-
+message	.topsched.v1.Project	topsched/v1/workload.proto
+field	.topsched.v1.Project.id	1	singular	string	-
+field	.topsched.v1.Project.tenant_id	2	singular	string	-
+message	.topsched.v1.QuotaEntry	topsched/v1/workload.proto
+field	.topsched.v1.QuotaEntry.model	1	singular	message .topsched.v1.GpuModel	-
+field	.topsched.v1.QuotaEntry.guaranteed	2	singular	uint32	-
+field	.topsched.v1.QuotaEntry.limit	3	singular	uint32	-
+message	.topsched.v1.Queue	topsched/v1/workload.proto
+field	.topsched.v1.Queue.id	1	singular	string	-
+field	.topsched.v1.Queue.tenant_id	2	singular	string	-
+field	.topsched.v1.Queue.project_id	3	singular	string	-
+field	.topsched.v1.Queue.fair_share_weight	4	singular	uint32	-
+field	.topsched.v1.Queue.quota	5	repeated	message .topsched.v1.QuotaEntry	-
+field	.topsched.v1.Queue.allowed_priority_classes	6	repeated	string	-
+field	.topsched.v1.Queue.cohort	7	optional	string	-
+message	.topsched.v1.PriorityClass	topsched/v1/workload.proto
+field	.topsched.v1.PriorityClass.name	1	singular	string	-
+field	.topsched.v1.PriorityClass.value	2	singular	int32	-
+field	.topsched.v1.PriorityClass.preemptible	3	singular	bool	-
+field	.topsched.v1.PriorityClass.can_preempt	4	singular	bool	-
+enum	.topsched.v1.ParallelDim	topsched/v1/workload.proto
+value	.topsched.v1.ParallelDim.PARALLEL_DIM_UNSPECIFIED	0
+value	.topsched.v1.ParallelDim.PARALLEL_DIM_TENSOR	1
+value	.topsched.v1.ParallelDim.PARALLEL_DIM_PIPELINE	2
+value	.topsched.v1.ParallelDim.PARALLEL_DIM_DATA	3
+value	.topsched.v1.ParallelDim.PARALLEL_DIM_EXPERT	4
+value	.topsched.v1.ParallelDim.PARALLEL_DIM_CONTEXT	5
+enum	.topsched.v1.Collective	topsched/v1/workload.proto
+value	.topsched.v1.Collective.COLLECTIVE_UNSPECIFIED	0
+value	.topsched.v1.Collective.COLLECTIVE_ALL_REDUCE	1
+value	.topsched.v1.Collective.COLLECTIVE_ALL_GATHER	2
+value	.topsched.v1.Collective.COLLECTIVE_REDUCE_SCATTER	3
+value	.topsched.v1.Collective.COLLECTIVE_ALL_TO_ALL	4
+value	.topsched.v1.Collective.COLLECTIVE_POINT_TO_POINT	5
+enum	.topsched.v1.IsolationLevel	topsched/v1/workload.proto
+value	.topsched.v1.IsolationLevel.ISOLATION_LEVEL_UNSPECIFIED	0
+value	.topsched.v1.IsolationLevel.ISOLATION_LEVEL_SHARED	1
+value	.topsched.v1.IsolationLevel.ISOLATION_LEVEL_EXCLUSIVE_NODE	2
+value	.topsched.v1.IsolationLevel.ISOLATION_LEVEL_EXCLUSIVE_NVLINK_DOMAIN	3
+enum	.topsched.v1.PlacementBias	topsched/v1/workload.proto
+value	.topsched.v1.PlacementBias.PLACEMENT_BIAS_UNSPECIFIED	0
+value	.topsched.v1.PlacementBias.PLACEMENT_BIAS_PACK	1
+value	.topsched.v1.PlacementBias.PLACEMENT_BIAS_SPREAD	2
+enum	.topsched.v1.WorkloadKind	topsched/v1/workload.proto
+value	.topsched.v1.WorkloadKind.WORKLOAD_KIND_UNSPECIFIED	0
+value	.topsched.v1.WorkloadKind.WORKLOAD_KIND_TRAINING	1
+value	.topsched.v1.WorkloadKind.WORKLOAD_KIND_INFERENCE	2
+value	.topsched.v1.WorkloadKind.WORKLOAD_KIND_BATCH	3
+value	.topsched.v1.WorkloadKind.WORKLOAD_KIND_INTERACTIVE	4
+enum	.topsched.v1.WorkloadPhase	topsched/v1/workload.proto
+value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_UNSPECIFIED	0
+value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_PENDING	1
+value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_RUNNING	2
+value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_FINISHED	3
+value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_WITHDRAWN	4
+value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_REJECTED	5

@@ -1,3 +1,399 @@
+// Workloads: what they ask for, how they are shaped, where they stand,
+// and the tenants, projects, queues and priority classes they belong to.
+//
+// Mirrors `topsched-model`'s `shape`, `constraints`, `workload` and
+// `tenancy` modules, field by field and in the order the core declares
+// them. A core field that holds an ID is named with `_id` here, one that
+// holds a time or a duration with `_ms`.
 syntax = "proto3";
 
 package topsched.v1;
+
+import "topsched/v1/common.proto";
+import "topsched/v1/topology.proto";
+
+// ---------------------------------------------------------------------
+// Shape
+// ---------------------------------------------------------------------
+
+// The degree of each kind of parallelism of a workload. Expert
+// parallelism runs inside data parallelism: `ep` divides `dp` and does not
+// add to the world size, which is tp × pp × dp × cp.
+message ParallelismShape {
+  // Tensor-parallel degree. At least 1.
+  uint32 tp = 1;
+  // Pipeline-parallel degree. At least 1.
+  uint32 pp = 2;
+  // Data-parallel degree. At least 1.
+  uint32 dp = 3;
+  // Expert-parallel degree. At least 1, and divides `dp`.
+  uint32 ep = 4;
+  // Context-parallel degree. At least 1.
+  uint32 cp = 5;
+}
+
+// A kind of parallelism.
+enum ParallelDim {
+  // Not set. Refused when received.
+  PARALLEL_DIM_UNSPECIFIED = 0;
+  // Tensor parallelism: layers split across GPUs.
+  PARALLEL_DIM_TENSOR = 1;
+  // Pipeline parallelism: stages of the model on different GPUs.
+  PARALLEL_DIM_PIPELINE = 2;
+  // Data parallelism: model replicas on different data.
+  PARALLEL_DIM_DATA = 3;
+  // Expert parallelism: mixture-of-experts experts spread across GPUs.
+  PARALLEL_DIM_EXPERT = 4;
+  // Context parallelism: long sequences split across GPUs.
+  PARALLEL_DIM_CONTEXT = 5;
+}
+
+// A collective communication pattern.
+enum Collective {
+  // Not set. Refused when received.
+  COLLECTIVE_UNSPECIFIED = 0;
+  // Every rank ends with the reduction of all ranks' data.
+  COLLECTIVE_ALL_REDUCE = 1;
+  // Every rank ends with every rank's data.
+  COLLECTIVE_ALL_GATHER = 2;
+  // Every rank ends with one shard of the reduction.
+  COLLECTIVE_REDUCE_SCATTER = 3;
+  // Every rank sends a distinct shard to every other rank.
+  COLLECTIVE_ALL_TO_ALL = 4;
+  // Ranks exchange data pairwise with neighbours.
+  COLLECTIVE_POINT_TO_POINT = 5;
+}
+
+// The traffic one parallelism dimension generates.
+message CommEntry {
+  // The dimension. Never unspecified.
+  ParallelDim dim = 1;
+  // The collective the dimension runs. Never unspecified.
+  Collective collective = 2;
+  // Bytes each rank sends per training or inference step; zero if
+  // unknown.
+  uint64 bytes_per_step = 3;
+}
+
+// The traffic of each parallelism dimension.
+message CommProfile {
+  // The entries, sorted by dimension, each dimension once.
+  repeated CommEntry entries = 1;
+}
+
+// ---------------------------------------------------------------------
+// Constraints and preferences
+// ---------------------------------------------------------------------
+
+// A set of GPU models.
+message GpuModelSet {
+  // The models, in the order models sort, each once. Empty matches
+  // nothing.
+  repeated GpuModel models = 1;
+}
+
+// Which GPUs a workload accepts.
+message GpuSelector {
+  // How they are chosen.
+  oneof kind {
+    // Exactly this model.
+    GpuModel model = 1;
+    // Any of these models.
+    GpuModelSet any_of = 2;
+    // Any model with at least this much device memory, in mebibytes.
+    uint64 min_memory_mib = 3;
+  }
+}
+
+// How much of a GPU a consumer gets.
+message GpuSlice {
+  // The entire device.
+  message Whole {}
+
+  // How much.
+  oneof kind {
+    // The entire device.
+    Whole whole = 1;
+    // One MIG instance of this profile.
+    MigProfile mig = 2;
+  }
+}
+
+// Every domain at a level whose label has a value.
+message LabelSelector {
+  // The level of the domains. Never unspecified.
+  TopologyLevel level = 1;
+  // The label's key.
+  string key = 2;
+  // The label's value.
+  string value = 3;
+}
+
+// Which topology domains a constraint or a preference is about. Selectors
+// sort with every `by_id` first, by ID, then every `by_label`, by level,
+// key and value.
+message DomainSelector {
+  // How the domains are chosen.
+  oneof kind {
+    // One domain.
+    uint32 by_id = 1;
+    // Every domain at a level with a label.
+    LabelSelector by_label = 2;
+  }
+}
+
+// How much of the hardware around it a workload keeps to itself.
+enum IsolationLevel {
+  // Not set. Refused when received: send ISOLATION_LEVEL_SHARED for the
+  // core's default.
+  ISOLATION_LEVEL_UNSPECIFIED = 0;
+  // Other workloads may use the rest of the node and NVLink domain.
+  ISOLATION_LEVEL_SHARED = 1;
+  // No other workload may run on the nodes used.
+  ISOLATION_LEVEL_EXCLUSIVE_NODE = 2;
+  // No other workload may run in the NVLink domains used.
+  ISOLATION_LEVEL_EXCLUSIVE_NVLINK_DOMAIN = 3;
+}
+
+// The hard requirements a placement must meet.
+message Constraints {
+  // Which GPUs are acceptable. Required.
+  GpuSelector gpu = 1;
+  // How much of each GPU the workload gets. Required.
+  GpuSlice slice = 2;
+  // Domains the placement must stay inside: sorted, each once.
+  repeated DomainSelector require_domains = 3;
+  // Domains the placement must stay out of: sorted, each once.
+  repeated DomainSelector forbid_domains = 4;
+  // The fabric plane the placement must use, if it is pinned to one.
+  optional uint32 plane_id = 5;
+  // How much of the hardware around it the workload keeps to itself.
+  // Never unspecified.
+  IsolationLevel isolation = 6;
+  // If set, replicas land in different domains of this level. Never
+  // unspecified when present.
+  optional TopologyLevel spread_across = 7;
+  // The oldest firmware accepted, if any. Free text; the placer decides how
+  // versions compare.
+  optional string min_firmware = 8;
+}
+
+// Whether the placer concentrates a workload or scatters it.
+enum PlacementBias {
+  // Not set. Refused when received: send PLACEMENT_BIAS_PACK for the
+  // core's default.
+  PLACEMENT_BIAS_UNSPECIFIED = 0;
+  // Use as few domains as possible, leaving large holes for large jobs.
+  PLACEMENT_BIAS_PACK = 1;
+  // Use as many domains as possible, limiting the damage of one failure.
+  PLACEMENT_BIAS_SPREAD = 2;
+}
+
+// Soft wishes the placer scores and may trade away.
+message Preferences {
+  // Whether to concentrate or scatter the workload. Never unspecified.
+  PlacementBias bias = 1;
+  // Domains to favour, the most preferred first.
+  repeated DomainSelector preferred_domains = 2;
+  // The most oversubscribed links the workload's traffic should cross, if
+  // it cares.
+  optional uint32 max_oversubscribed_crossings = 3;
+}
+
+// How many hot spares to hold beside a workload: `spares_per` spares for
+// every `per_gpus` GPUs, rounded up. Both are set, and above zero, or
+// neither is, for no spares.
+message SparePolicy {
+  // Spares held for every `per_gpus` GPUs.
+  optional uint32 spares_per = 1;
+  // The GPUs `spares_per` spares are held for.
+  optional uint32 per_gpus = 2;
+}
+
+// How a workload may be interrupted, resized and timed.
+message LifecyclePolicy {
+  // Whether the scheduler may preempt the workload.
+  bool preemptible = 1;
+  // How long the workload gets to checkpoint before it is stopped.
+  uint64 checkpoint_grace_ms = 2;
+  // The fewest replicas the workload can run with, if it is elastic.
+  optional uint32 min_replicas = 3;
+  // The most replicas the workload can use, if it is elastic. At least
+  // `min_replicas` when both are set.
+  optional uint32 max_replicas = 4;
+  // How long the workload expects to run, if it knows.
+  optional uint64 expected_runtime_ms = 5;
+}
+
+// ---------------------------------------------------------------------
+// Workloads
+// ---------------------------------------------------------------------
+
+// The broad category of a workload, which decides how its shape is read.
+enum WorkloadKind {
+  // Not set. Refused when received.
+  WORKLOAD_KIND_UNSPECIFIED = 0;
+  // A training gang: every replica of a role set is one rank group of a
+  // single job.
+  WORKLOAD_KIND_TRAINING = 1;
+  // Independent inference replicas, each a whole copy of the model.
+  WORKLOAD_KIND_INFERENCE = 2;
+  // Non-interactive work with no particular structure.
+  WORKLOAD_KIND_BATCH = 3;
+  // A session someone attends, such as a notebook.
+  WORKLOAD_KIND_INTERACTIVE = 4;
+}
+
+// A group of identical replicas within a workload.
+message RoleSet {
+  // The role's name, unique within its workload: 1 to 63 characters of
+  // `[a-z0-9-]`, starting and ending with a letter or a digit.
+  string name = 1;
+  // The replicas. At least 1.
+  uint32 replicas = 2;
+  // GPUs, or GPU slices, each replica needs. At least 1.
+  uint32 gpus_per_replica = 3;
+  // How the role is parallelized; absent if not known.
+  ParallelismShape shape = 4;
+  // How the role's ranks communicate; absent if not known. Present and
+  // empty is not the same as absent.
+  CommProfile comm = 5;
+}
+
+// A request to run something on the cluster.
+message Workload {
+  // The workload's ID.
+  string id = 1;
+  // The tenant that submitted it.
+  string tenant_id = 2;
+  // The project it belongs to.
+  string project_id = 3;
+  // The queue it waits in.
+  string queue_id = 4;
+  // Its priority class.
+  string priority_class = 5;
+  // Its kind. Never unspecified.
+  WorkloadKind kind = 6;
+  // Its role sets, in the order submitted. At least one, and no two share
+  // a name.
+  repeated RoleSet role_sets = 7;
+  // The hard placement requirements. Required.
+  Constraints constraints = 8;
+  // The soft placement wishes. Absent for the core's defaults.
+  Preferences preferences = 9;
+  // How many hot spares to hold beside it. Absent for none.
+  SparePolicy spares = 10;
+  // How it may be interrupted, resized and timed. Absent for the core's
+  // defaults.
+  LifecyclePolicy lifecycle = 11;
+  // When it was submitted.
+  uint64 submitted_at_ms = 12;
+}
+
+// Where a workload stands.
+enum WorkloadPhase {
+  // Not set.
+  WORKLOAD_PHASE_UNSPECIFIED = 0;
+  // Waiting to be placed.
+  WORKLOAD_PHASE_PENDING = 1;
+  // Holding GPUs.
+  WORKLOAD_PHASE_RUNNING = 2;
+  // Ran to its end.
+  WORKLOAD_PHASE_FINISHED = 3;
+  // Withdrawn by its owner.
+  WORKLOAD_PHASE_WITHDRAWN = 4;
+  // Refused for good.
+  WORKLOAD_PHASE_REJECTED = 5;
+}
+
+// Where a workload stands, as the engine sees it.
+message WorkloadStatus {
+  // Its phase. Never unspecified.
+  WorkloadPhase phase = 1;
+  // The allocation it runs on, while it runs.
+  optional string allocation_id = 2;
+  // How often placement was tried and did not place it.
+  uint32 attempts = 3;
+  // Since when it has waited, while it waits.
+  optional uint64 pending_since_ms = 4;
+  // When its current or last run started, if it has run.
+  optional uint64 started_at_ms = 5;
+  // When it ended, if it has.
+  optional uint64 finished_at_ms = 6;
+  // Why its last attempt did not place it.
+  ReasonTrail last_reasons = 7;
+  // Why it was refused for good, if it was.
+  Reason rejected_reason = 8;
+}
+
+// A workload and where it stands.
+message WorkloadView {
+  // What was asked for. Required.
+  Workload spec = 1;
+  // Where it stands. Required.
+  WorkloadStatus status = 2;
+  // The store revision the workload was read at.
+  uint64 revision = 3;
+}
+
+// ---------------------------------------------------------------------
+// Tenancy
+// ---------------------------------------------------------------------
+
+// An organization that owns projects and queues.
+message Tenant {
+  // The tenant's ID.
+  string id = 1;
+  // A name for people.
+  string display_name = 2;
+}
+
+// A unit of work within a tenant.
+message Project {
+  // The project's ID.
+  string id = 1;
+  // The tenant that owns it.
+  string tenant_id = 2;
+}
+
+// How many GPUs of one model a queue is guaranteed, and may use at most.
+message QuotaEntry {
+  // The model. Required.
+  GpuModel model = 1;
+  // GPUs guaranteed. At most `limit`.
+  uint32 guaranteed = 2;
+  // The most GPUs usable.
+  uint32 limit = 3;
+}
+
+// A scheduling queue: where workloads wait, and what they may use.
+message Queue {
+  // The queue's ID.
+  string id = 1;
+  // The tenant that owns it.
+  string tenant_id = 2;
+  // The project it serves.
+  string project_id = 3;
+  // Its relative share of contended capacity, from 1 to 10000.
+  uint32 fair_share_weight = 4;
+  // Its GPU quota: one entry per model it may use, in the order models
+  // sort, each model once. A model with no entry may not be used.
+  repeated QuotaEntry quota = 5;
+  // The priority classes its workloads may use: sorted, each once, and
+  // at least one.
+  repeated string allowed_priority_classes = 6;
+  // The cohort it borrows from and lends to, if any.
+  optional string cohort = 7;
+}
+
+// A named priority level for workloads.
+message PriorityClass {
+  // The class's name.
+  string name = 1;
+  // Its priority; higher runs first.
+  int32 value = 2;
+  // Whether its workloads may be preempted.
+  bool preemptible = 3;
+  // Whether its workloads may preempt others.
+  bool can_preempt = 4;
+}

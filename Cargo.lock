@@ -1624,12 +1624,14 @@ dependencies = [
  "prost",
  "prost-types",
  "protox",
+ "serde",
  "tempfile",
  "thiserror",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
  "topsched-model",
+ "topsched-topology",
 ]
 
 [[package]]

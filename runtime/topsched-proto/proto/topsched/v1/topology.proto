@@ -1,3 +1,537 @@
+// The physical cluster: GPUs and their models, the topology tree, the
+// fabric, the specs a cluster is bootstrapped from, and component health.
+//
+// Mirrors `topsched-model`'s `gpu`, `topology` and `health` modules and
+// `topsched-topology`'s `spec` and `generators` modules, field by field and
+// in the order the core declares them. A core field that holds an ID is
+// named with `_id` here, one that holds a time or a duration with `_ms`.
 syntax = "proto3";
 
 package topsched.v1;
+
+import "topsched/v1/common.proto";
+
+// ---------------------------------------------------------------------
+// GPUs
+// ---------------------------------------------------------------------
+
+// A GPU product the core knows by name. Mirrors the named variants of the
+// core's `GpuModel`, in its declaration order.
+enum KnownGpuModel {
+  // Not set. Refused when received.
+  KNOWN_GPU_MODEL_UNSPECIFIED = 0;
+  // NVIDIA H100 SXM.
+  KNOWN_GPU_MODEL_H100_SXM = 1;
+  // NVIDIA H200 SXM.
+  KNOWN_GPU_MODEL_H200_SXM = 2;
+  // NVIDIA B200.
+  KNOWN_GPU_MODEL_B200 = 3;
+  // NVIDIA GB200.
+  KNOWN_GPU_MODEL_GB200 = 4;
+  // NVIDIA B300.
+  KNOWN_GPU_MODEL_B300 = 5;
+}
+
+// A GPU product: one the core knows, or another named one. Models sort with
+// the known ones first, in their enum order, then the others by name.
+message GpuModel {
+  // Which product.
+  oneof kind {
+    // A product the core knows. Never unspecified.
+    KnownGpuModel known = 1;
+    // Any other product, named by 1 to 32 characters of `[a-z0-9-]`.
+    string other = 2;
+  }
+}
+
+// The capabilities of one physical GPU.
+message GpuSpec {
+  // The product. Required.
+  GpuModel model = 1;
+  // Device memory, in mebibytes. Never zero.
+  uint64 memory_mib = 2;
+  // NVLink bandwidth, in megabits a second. Zero if the GPU has no NVLink.
+  uint64 nvlink_bandwidth_mbps = 3;
+  // Whether the GPU can be partitioned with MIG.
+  bool mig_capable = 4;
+}
+
+// A MIG (Multi-Instance GPU) partition size, such as `1g.10gb`.
+message MigProfile {
+  // The profile's name: 1 to 32 characters of `[a-z0-9.+-]`.
+  string name = 1;
+  // Compute slices claimed, from 1 to 7.
+  uint32 compute_slices = 2;
+  // Memory claimed, in mebibytes. Never zero.
+  uint64 memory_mib = 3;
+}
+
+// ---------------------------------------------------------------------
+// The topology, as the server returns it
+// ---------------------------------------------------------------------
+
+// What a switch does in the fabric.
+enum SwitchRole {
+  // Not set. Refused when received.
+  SWITCH_ROLE_UNSPECIFIED = 0;
+  // A top-of-rack switch that nodes connect to.
+  SWITCH_ROLE_LEAF = 1;
+  // Aggregates leaf switches.
+  SWITCH_ROLE_SPINE = 2;
+  // Aggregates spine switches.
+  SWITCH_ROLE_CORE = 3;
+  // A switch inside an NVLink fabric.
+  SWITCH_ROLE_NVSWITCH = 4;
+}
+
+// The physical technology of a link.
+enum LinkKind {
+  // Not set. Refused when received.
+  LINK_KIND_UNSPECIFIED = 0;
+  // NVLink.
+  LINK_KIND_NVLINK = 1;
+  // InfiniBand.
+  LINK_KIND_INFINIBAND = 2;
+  // Ethernet, RoCE included.
+  LINK_KIND_ETHERNET = 3;
+  // PCIe.
+  LINK_KIND_PCIE = 4;
+}
+
+// One end of a link.
+message Endpoint {
+  // What the end is.
+  oneof kind {
+    // A GPU.
+    uint32 gpu_id = 1;
+    // A network interface card.
+    uint32 nic_id = 2;
+    // A switch.
+    uint32 switch_id = 3;
+  }
+}
+
+// A domain of the topology tree: a site, a plane, a leaf, an NVLink
+// domain and so on.
+message Domain {
+  // The domain's ID.
+  uint32 id = 1;
+  // The domain's level. Never unspecified.
+  TopologyLevel level = 2;
+  // The enclosing domain. Absent exactly when the domain is a site.
+  optional uint32 parent_id = 3;
+  // A name for people.
+  string name = 4;
+  // Free-form labels, sorted by key, each key once.
+  repeated Label labels = 5;
+}
+
+// One physical GPU and where it sits.
+message Gpu {
+  // The GPU's ID.
+  uint32 id = 1;
+  // The node the GPU is installed in.
+  uint32 node_id = 2;
+  // The GPU's hardware. Required.
+  GpuSpec spec = 3;
+  // The NVLink domain the GPU belongs to.
+  uint32 nvlink_domain_id = 4;
+  // The PCIe switch domain the GPU hangs off.
+  uint32 pcie_switch_id = 5;
+  // The NUMA node the GPU is attached to, from 0 to 255.
+  uint32 numa_node = 6;
+}
+
+// One network interface card and where it sits.
+message Nic {
+  // The NIC's ID.
+  uint32 id = 1;
+  // The node the NIC is installed in.
+  uint32 node_id = 2;
+  // The rail the NIC is cabled to, from 0 to 65535.
+  uint32 rail_id = 3;
+  // The fabric plane the NIC is cabled to.
+  uint32 plane_id = 4;
+  // The PCIe switch domain the NIC hangs off.
+  uint32 pcie_switch_id = 5;
+  // The NUMA node the NIC is attached to, from 0 to 255.
+  uint32 numa_node = 6;
+  // Line rate, in megabits a second. Never zero.
+  uint64 bandwidth_mbps = 7;
+}
+
+// One compute node and the devices in it.
+message Node {
+  // The node's ID.
+  uint32 id = 1;
+  // The node-level domain the node stands for.
+  uint32 domain_id = 2;
+  // The node's GPUs, sorted, each once.
+  repeated uint32 gpu_ids = 3;
+  // The node's NICs, sorted, each once.
+  repeated uint32 nic_ids = 4;
+}
+
+// One network switch.
+message Switch {
+  // The switch's ID.
+  uint32 id = 1;
+  // What the switch does. Never unspecified.
+  SwitchRole role = 2;
+  // The fabric plane the switch belongs to, if the fabric has planes.
+  optional uint32 plane_id = 3;
+  // The domain the switch serves.
+  uint32 domain_id = 4;
+}
+
+// A link between two endpoints.
+message Link {
+  // The link's ID.
+  uint32 id = 1;
+  // One end. Required.
+  Endpoint a = 2;
+  // The other end. Required, and never the same as `a`.
+  Endpoint b = 3;
+  // The link technology. Never unspecified.
+  LinkKind kind = 4;
+  // Line rate, in megabits a second. Never zero.
+  uint64 bandwidth_mbps = 5;
+  // Oversubscription in basis points: 10000 is 1:1, 20000 is 2:1. At
+  // least 10000.
+  uint32 oversubscription_bp = 6;
+}
+
+// How many domains a topology has at one level.
+message LevelCount {
+  // The level. Never unspecified.
+  TopologyLevel level = 1;
+  // How many domains are at it.
+  uint32 count = 2;
+}
+
+// How many GPUs of one model a topology has.
+message GpuModelCount {
+  // The model. Required.
+  GpuModel model = 1;
+  // How many GPUs are of it.
+  uint32 count = 2;
+}
+
+// A topology at a glance.
+message TopologySummary {
+  // How many domains there are, at every level together.
+  uint32 domain_count = 1;
+  // How many compute nodes there are.
+  uint32 node_count = 2;
+  // How many GPUs there are.
+  uint32 gpu_count = 3;
+  // How many NICs there are.
+  uint32 nic_count = 4;
+  // How many switches there are.
+  uint32 switch_count = 5;
+  // How many links there are.
+  uint32 link_count = 6;
+  // The domains of each level that has any, from the widest level to the
+  // narrowest, each level once.
+  repeated LevelCount levels = 7;
+  // The GPUs of each model, in the order models sort, each model once.
+  repeated GpuModelCount gpu_models = 8;
+}
+
+// ---------------------------------------------------------------------
+// Topology specs, as a client sends them to bootstrap a cluster
+// ---------------------------------------------------------------------
+
+// The NIC and link settings every generator shares. A field left out takes
+// its default; zero is refused where the comment says it must not be zero.
+message FabricParams {
+  // Line rate of every NIC, in megabits a second. Not zero. Default
+  // 400000.
+  optional uint64 nic_bandwidth_mbps = 1;
+  // Line rate of every fabric link, NIC-to-switch and switch-to-switch
+  // alike, in megabits a second. Not zero. Default 400000.
+  optional uint64 link_bandwidth_mbps = 2;
+  // Oversubscription of every fabric link, in basis points. At least
+  // 10000, which is 1:1. Default 10000.
+  optional uint32 oversubscription_bp = 3;
+  // The technology of every fabric link. Default LINK_KIND_INFINIBAND.
+  // Never unspecified when present.
+  optional LinkKind link_kind = 4;
+}
+
+// A k-ary fat tree. A field left out takes its default.
+message FatTreeParams {
+  // The arity: the number of pods and of ports per switch. Even and at
+  // least 2; the tree has k³/4 nodes. Default 4.
+  optional uint32 k = 1;
+  // GPUs per node, all on the node's one PCIe switch. At least 1.
+  // Default 1.
+  optional uint32 gpus_per_node = 2;
+  // The specification of every GPU. Default an H100 SXM with 81920 MiB of
+  // memory and 7200000 Mbps of NVLink, MIG capable.
+  GpuSpec gpu = 3;
+  // NIC and link settings. Default the defaults of `FabricParams`.
+  FabricParams fabric = 4;
+}
+
+// HGX scalable units. A field left out takes its default.
+message HgxSuperpodParams {
+  // Scalable units. At least 1. Default 1.
+  optional uint32 num_sus = 1;
+  // Nodes per scalable unit. At least 1. Default 32.
+  optional uint32 nodes_per_su = 2;
+  // GPUs per node. Must be 8. Default 8.
+  optional uint32 gpus_per_node = 3;
+  // PCIe switches per node: 1, 2, 4 or 8. Default 4.
+  optional uint32 pcie_switches_per_node = 4;
+  // Spine switches per rail, shared by every scalable unit. At least 1.
+  // Default 4.
+  optional uint32 spines_per_rail = 5;
+  // The specification of every GPU. Default an H100 SXM with 81920 MiB of
+  // memory and 7200000 Mbps of NVLink, MIG capable.
+  GpuSpec gpu = 6;
+  // NIC and link settings. Default the defaults of `FabricParams`.
+  FabricParams fabric = 7;
+}
+
+// NVL72 scalable units. A field left out takes its default.
+message Nvl72SuParams {
+  // Scalable units. At least 1. Default 1.
+  optional uint32 num_sus = 1;
+  // Racks, and so NVLink domains, per scalable unit. At least 1.
+  // Default 8.
+  optional uint32 racks_per_su = 2;
+  // Compute trays, and so nodes, per rack. At least 1. Default 18.
+  optional uint32 trays_per_rack = 3;
+  // GPUs per tray, half on each of the tray's two PCIe switches; also the
+  // number of rails. Even and at least 2. Default 4.
+  optional uint32 gpus_per_tray = 4;
+  // Leaf switches per rail in each scalable unit. At least 1 and at most
+  // `racks_per_su`. Default 8.
+  optional uint32 leaves_per_rail = 5;
+  // Spine switches per rail in each scalable unit. At least 1. Default 4.
+  optional uint32 spines_per_rail = 6;
+  // Core switches per rail, shared by every scalable unit. Used, and must
+  // be at least 1, only when `num_sus` is more than 1. Default 2.
+  optional uint32 cores_per_rail = 7;
+  // The specification of every GPU. Default a GB200 with 196608 MiB of
+  // memory and 14400000 Mbps of NVLink, MIG capable.
+  GpuSpec gpu = 8;
+  // NIC and link settings. Default the defaults of `FabricParams`.
+  FabricParams fabric = 9;
+}
+
+// A dual-plane fabric. A field left out takes its default.
+message DualPlaneParams {
+  // Segments. At least 1. Default 2.
+  optional uint32 segments = 1;
+  // Nodes per segment. At least 1. Default 16.
+  optional uint32 nodes_per_segment = 2;
+  // GPUs per node, a quarter on each of the node's four PCIe switches;
+  // also the number of rails. A multiple of 4. Default 8.
+  optional uint32 gpus_per_node = 3;
+  // Aggregation switches per plane, shared by every segment. At least 1.
+  // Default 2.
+  optional uint32 aggs_per_plane = 4;
+  // The specification of every GPU. Default an H100 SXM with 81920 MiB of
+  // memory and 7200000 Mbps of NVLink, MIG capable.
+  GpuSpec gpu = 5;
+  // NIC and link settings. Default the defaults of `FabricParams`.
+  FabricParams fabric = 6;
+}
+
+// A generator and its parameters.
+message GeneratorSpec {
+  // Which generator.
+  oneof kind {
+    // A k-ary fat tree.
+    FatTreeParams fat_tree = 1;
+    // HGX scalable units.
+    HgxSuperpodParams hgx_superpod = 2;
+    // NVL72 scalable units.
+    Nvl72SuParams nvl72_su = 3;
+    // A dual-plane fabric.
+    DualPlaneParams dual_plane = 4;
+  }
+}
+
+// A domain of an explicit topology.
+message DomainSpec {
+  // The domain's name, unique among domains.
+  string name = 1;
+  // The domain's level. Never unspecified.
+  TopologyLevel level = 2;
+  // The name of the enclosing domain. Absent only for the site.
+  optional string parent = 3;
+  // Free-form labels, sorted by key, each key once.
+  repeated Label labels = 4;
+}
+
+// A compute node of an explicit topology.
+message NodeSpec {
+  // The node's name, unique among nodes.
+  string name = 1;
+  // The name of the node-level domain the node stands for.
+  string domain = 2;
+}
+
+// A GPU of an explicit topology.
+message GpuSpecEntry {
+  // The GPU's name, unique among named GPUs. Needed only for a GPU a link
+  // refers to.
+  optional string name = 1;
+  // The name of the node the GPU is installed in.
+  string node = 2;
+  // The GPU's hardware. Required.
+  GpuSpec spec = 3;
+  // The name of the NVLink domain the GPU belongs to.
+  string nvlink_domain = 4;
+  // The name of the PCIe switch domain the GPU hangs off.
+  string pcie_switch = 5;
+  // The NUMA node the GPU is attached to, from 0 to 255. Default 0.
+  uint32 numa_node = 6;
+}
+
+// A NIC of an explicit topology.
+message NicSpec {
+  // The NIC's name, unique among NICs.
+  string name = 1;
+  // The name of the node the NIC is installed in.
+  string node = 2;
+  // The rail the NIC is cabled to, from 0 to 65535.
+  uint32 rail = 3;
+  // The fabric plane the NIC is cabled to.
+  uint32 plane = 4;
+  // The name of the PCIe switch domain the NIC hangs off.
+  string pcie_switch = 5;
+  // The NUMA node the NIC is attached to, from 0 to 255. Default 0.
+  uint32 numa_node = 6;
+  // Line rate, in megabits a second. Not zero.
+  uint64 bandwidth_mbps = 7;
+}
+
+// A switch of an explicit topology.
+message SwitchSpec {
+  // The switch's name, unique among switches.
+  string name = 1;
+  // What the switch does. Never unspecified.
+  SwitchRole role = 2;
+  // The fabric plane the switch belongs to, if the fabric has planes.
+  optional uint32 plane = 3;
+  // The name of the domain the switch serves.
+  string domain = 4;
+}
+
+// A link of an explicit topology.
+message LinkSpec {
+  // One end: `nic:NAME`, `switch:NAME` or `gpu:NAME`.
+  string a = 1;
+  // The other end, in the same form.
+  string b = 2;
+  // The link technology. Never unspecified.
+  LinkKind kind = 3;
+  // Line rate, in megabits a second. Not zero.
+  uint64 bandwidth_mbps = 4;
+  // Oversubscription in basis points. At least 10000, which is 1:1.
+  // Default 10000.
+  optional uint32 oversubscription_bp = 5;
+}
+
+// A topology listed element by element. Entries refer to each other by
+// name; IDs follow the order of the lists, the first domain listed being
+// domain 0, the first GPU GPU 0, and so on.
+message ExplicitTopology {
+  // The domains. Exactly one, at site level, has no parent.
+  repeated DomainSpec domains = 1;
+  // The compute nodes.
+  repeated NodeSpec nodes = 2;
+  // The GPUs.
+  repeated GpuSpecEntry gpus = 3;
+  // The NICs.
+  repeated NicSpec nics = 4;
+  // The switches.
+  repeated SwitchSpec switches = 5;
+  // The links.
+  repeated LinkSpec links = 6;
+}
+
+// A description of a cluster, as a client sends it to bootstrap one.
+message TopologySpec {
+  // Which form.
+  oneof kind {
+    // A cluster made by a generator.
+    GeneratorSpec generated = 1;
+    // A cluster listed element by element.
+    ExplicitTopology explicit = 2;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Health
+// ---------------------------------------------------------------------
+
+// The lifecycle state of a component.
+enum HealthState {
+  // Not set. Refused when received.
+  HEALTH_STATE_UNSPECIFIED = 0;
+  // Working normally.
+  HEALTH_STATE_HEALTHY = 1;
+  // Showing early warning signs; not yet confirmed faulty.
+  HEALTH_STATE_SUSPECT = 2;
+  // Working with reduced performance or reliability.
+  HEALTH_STATE_DEGRADED = 3;
+  // Removed from service pending diagnosis.
+  HEALTH_STATE_QUARANTINED = 4;
+  // Being repaired.
+  HEALTH_STATE_IN_REPAIR = 5;
+  // Repaired and burning in before it returns to service.
+  HEALTH_STATE_BURN_IN = 6;
+}
+
+// Whether work may be placed on a component, from the most placeable to
+// the least.
+enum Placeability {
+  // Not set. Refused when received.
+  PLACEABILITY_UNSPECIFIED = 0;
+  // Use freely.
+  PLACEABILITY_PLACEABLE = 1;
+  // Use only when no placeable alternative exists.
+  PLACEABILITY_AVOID = 2;
+  // Never use.
+  PLACEABILITY_EXCLUDED = 3;
+}
+
+// A component that can have a health state.
+message ComponentRef {
+  // Which component.
+  oneof kind {
+    // A GPU.
+    uint32 gpu_id = 1;
+    // A network interface card.
+    uint32 nic_id = 2;
+    // A compute node.
+    uint32 node_id = 3;
+    // A network link.
+    uint32 link_id = 4;
+    // A network switch.
+    uint32 switch_id = 5;
+    // A fabric plane.
+    uint32 plane_id = 6;
+    // A topology domain.
+    uint32 domain_id = 7;
+  }
+}
+
+// The health of one component, and why.
+message HealthRecord {
+  // The component. Required.
+  ComponentRef component = 1;
+  // Its state. Never unspecified.
+  HealthState state = 2;
+  // How likely it is to fail soon, from 0 (no known risk) to 1000.
+  uint32 risk = 3;
+  // Why it is in this state: sorted, each once.
+  repeated string reasons = 4;
+  // When it entered this state.
+  uint64 since_ms = 5;
+}
