@@ -22,7 +22,7 @@ use prost_types::FileDescriptorSet;
 use tonic::codegen::tokio_stream;
 use tonic::codegen::{http, Context, Poll, Service};
 use tonic::{Code, Request, Response, Status};
-use topsched_proto::convert::grpc_code;
+use topsched_proto::convert::{detail_from_status, error_detail, status_from_detail};
 use topsched_proto::v1;
 use topsched_proto::v1::admin_service_client::AdminServiceClient;
 use topsched_proto::v1::admin_service_server::{AdminService, AdminServiceServer};
@@ -57,17 +57,11 @@ struct Fake {
 
 /// A status as the API sends it: its `ErrorDetail` in the details.
 fn refuse(code: v1::ErrorCode, field_path: &str, message: &str) -> Status {
-    let detail = v1::ErrorDetail {
-        code: code as i32,
-        field_path: field_path.to_owned(),
-        message: message.to_owned(),
-        reasons: Vec::new(),
-    };
-    Status::with_details(grpc_code(code), message, detail.encode_to_vec().into())
+    status_from_detail(&error_detail(code, field_path, message))
 }
 
 fn detail_of(status: &Status) -> v1::ErrorDetail {
-    v1::ErrorDetail::decode(status.details()).expect("the details hold an ErrorDetail")
+    detail_from_status(status).expect("the details hold an ErrorDetail")
 }
 
 /// One page of `items`: the token is the index the page starts at.

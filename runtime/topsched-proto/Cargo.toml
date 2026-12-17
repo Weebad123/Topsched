@@ -8,7 +8,14 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+# The core types the messages convert to and from: the model, the
+# topology and its specs, the placement's scores, the admission's check
+# states, and the cycle's decisions, signals and notices.
 topsched-model = { path = "../../core/topsched-model" }
+topsched-topology = { path = "../../core/topsched-topology" }
+topsched-placement = { path = "../../core/topsched-placement" }
+topsched-admission = { path = "../../core/topsched-admission" }
+topsched-cycle = { path = "../../core/topsched-cycle" }
 prost = "0.14"
 thiserror = "2"
 tonic = { version = "0.14", default-features = false, features = ["codegen"] }
@@ -34,13 +41,10 @@ prost-types = "0.14"
 protox = "0.10"
 tempfile = "3"
 tonic-prost-build = { version = "0.14", default-features = false, features = ["transport"] }
-# The mirror test reads the core's types through serde, the topology specs
-# included.
+# The mirror test reads the core's types through serde.
 serde = "1"
-topsched-topology = { path = "../../core/topsched-topology" }
-# ... and the cycle's: decisions, signals and notices, and with them the
-# placement's scores and the admission's check states.
-topsched-cycle = { path = "../../core/topsched-cycle" }
+# The conversion tests break messages field by field, by the descriptor.
+prost-reflect = "0.16"
 # The end-to-end test serves the generated services to the generated
 # clients.
 tokio = { version = "1", features = ["rt", "macros", "net", "sync"] }

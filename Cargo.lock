@@ -1678,6 +1678,7 @@ name = "topsched-proto"
 version = "0.1.0"
 dependencies = [
  "prost",
+ "prost-reflect",
  "prost-types",
  "protox",
  "serde",
@@ -1687,8 +1688,10 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "topsched-admission",
  "topsched-cycle",
  "topsched-model",
+ "topsched-placement",
  "topsched-topology",
 ]
 

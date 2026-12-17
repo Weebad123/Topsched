@@ -11,8 +11,8 @@ use topsched_model::ids::DomainId;
 use topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
 use topsched_model::topology::TopologyLevel;
 use topsched_proto::convert::{
-    ensure_sorted_unique, grpc_code, labels_from_proto, labels_to_proto, page_size,
-    reason_code_from_proto, topology_level_from_proto, MAX_PAGE_SIZE,
+    detail_from_status, enum_from_i32, error_detail, grpc_code, labels_from_proto, labels_to_proto,
+    page_size, sorted_unique, status_from_detail, MAX_PAGE_SIZE,
 };
 use topsched_proto::{v1, ConvertError};
 
@@ -50,7 +50,13 @@ fn reason_codes_mirror_the_core_one_to_one_in_declaration_order() {
         assert_ne!(wire, v1::ReasonCode::Unspecified, "{code}");
         assert_eq!(wire as i32, index as i32 + 1, "{code}");
         assert_eq!(wire.as_str_name(), format!("REASON_CODE_{}", code.as_str()));
-        assert_eq!(reason_code_from_proto(wire as i32), Ok(code));
+        // By reference too, and back by the standard `TryFrom`.
+        assert_eq!(v1::ReasonCode::from(&code), wire);
+        assert_eq!(ReasonCode::try_from(wire), Ok(code));
+        assert_eq!(
+            enum_from_i32::<v1::ReasonCode>(wire as i32, "code"),
+            Ok(wire)
+        );
     }
 }
 
@@ -66,7 +72,12 @@ fn topology_levels_mirror_the_core_one_to_one_from_widest_to_narrowest() {
     assert_eq!(enum_values("TopologyLevel"), expected);
     for level in TopologyLevel::ALL {
         let wire = v1::TopologyLevel::from(level);
-        assert_eq!(topology_level_from_proto(wire as i32), Ok(level));
+        assert_eq!(v1::TopologyLevel::from(&level), wire);
+        assert_eq!(TopologyLevel::try_from(wire), Ok(level));
+        assert_eq!(
+            enum_from_i32::<v1::TopologyLevel>(wire as i32, "level"),
+            Ok(wire)
+        );
     }
     // The wire keeps the core's order: wider is less.
     let numbers: Vec<i32> = TopologyLevel::ALL
@@ -124,32 +135,47 @@ fn error_codes_are_the_documented_ones() {
 
 #[test]
 fn an_unknown_or_unspecified_enum_is_refused() {
+    // On the way in an enum is a number: known and specified, or refused
+    // at the path given.
     assert_eq!(
-        reason_code_from_proto(0),
+        enum_from_i32::<v1::ReasonCode>(0, "code"),
         Err(ConvertError::Unspecified {
-            path: String::new()
+            path: "code".into()
         })
     );
     for value in [16, 99, -1, i32::MAX, i32::MIN] {
         assert_eq!(
-            reason_code_from_proto(value),
+            enum_from_i32::<v1::ReasonCode>(value, "code"),
             Err(ConvertError::UnknownEnum {
-                path: String::new(),
+                path: "code".into(),
                 value
             })
         );
     }
     assert_eq!(
-        topology_level_from_proto(0),
+        enum_from_i32::<v1::TopologyLevel>(0, ""),
         Err(ConvertError::Unspecified {
             path: String::new()
         })
     );
     assert_eq!(
-        topology_level_from_proto(9),
+        enum_from_i32::<v1::TopologyLevel>(9, ""),
         Err(ConvertError::UnknownEnum {
             path: String::new(),
             value: 9
+        })
+    );
+    // And the generated enum's own unspecified value is no core value.
+    assert_eq!(
+        ReasonCode::try_from(v1::ReasonCode::Unspecified),
+        Err(ConvertError::Unspecified {
+            path: String::new()
+        })
+    );
+    assert_eq!(
+        TopologyLevel::try_from(v1::TopologyLevel::Unspecified),
+        Err(ConvertError::Unspecified {
+            path: String::new()
         })
     );
 }
@@ -339,8 +365,8 @@ fn labels_convert_both_ways_sorted_by_key() {
     let wire = labels_to_proto(&map);
     let keys: Vec<&str> = wire.iter().map(|label| label.key.as_str()).collect();
     assert_eq!(keys, ["a", "cost-center", "team"]);
-    assert_eq!(labels_from_proto(wire.clone()), Ok(map));
-    assert_eq!(labels_from_proto(Vec::new()), Ok(BTreeMap::new()));
+    assert_eq!(labels_from_proto(wire.clone(), "labels"), Ok(map));
+    assert_eq!(labels_from_proto(Vec::new(), "labels"), Ok(BTreeMap::new()));
     // The encoding of a map is the same every time.
     let message = v1::ErrorDetail {
         code: 1,
@@ -354,41 +380,48 @@ fn labels_convert_both_ways_sorted_by_key() {
 #[test]
 fn labels_out_of_order_or_repeated_are_refused_at_the_entry() {
     assert_eq!(
-        labels_from_proto(vec![label("b", "1"), label("a", "2")]),
-        Err(ConvertError::Unsorted { path: "[1]".into() })
+        labels_from_proto(vec![label("b", "1"), label("a", "2")], "labels"),
+        Err(ConvertError::Unsorted {
+            path: "labels[1]".into()
+        })
     );
     assert_eq!(
-        labels_from_proto(vec![label("a", "1"), label("b", "2"), label("b", "3")]),
+        labels_from_proto(
+            vec![label("a", "1"), label("b", "2"), label("b", "3")],
+            "labels"
+        ),
         Err(ConvertError::Duplicate {
-            path: "[2]".into(),
+            path: "labels[2]".into(),
             key: "b".into()
         })
     );
     // Sorted as bytes, as a BTreeMap sorts: upper case before lower.
     assert_eq!(
-        labels_from_proto(vec![label("Z", ""), label("a", "")]).map(|m| m.len()),
+        labels_from_proto(vec![label("Z", ""), label("a", "")], "labels").map(|m| m.len()),
         Ok(2)
     );
-    assert!(labels_from_proto(vec![label("a", ""), label("Z", "")]).is_err());
-    let error = labels_from_proto(vec![label("b", ""), label("a", "")])
+    assert!(labels_from_proto(vec![label("a", ""), label("Z", "")], "labels").is_err());
+    let error = labels_from_proto(vec![label("b", ""), label("a", "")], "labels")
         .unwrap_err()
-        .at("labels")
         .at("node");
     assert_eq!(error.path(), "node.labels[1]");
 }
 
 #[test]
 fn sorted_unique_works_for_any_ordered_key() {
-    assert_eq!(ensure_sorted_unique([1u32, 2, 5, 9]), Ok(()));
-    assert_eq!(ensure_sorted_unique(Vec::<u32>::new()), Ok(()));
+    let id = |n: &u32| *n;
+    assert_eq!(sorted_unique(&[1u32, 2, 5, 9], id, "ids"), Ok(()));
+    assert_eq!(sorted_unique(&[] as &[u32], id, "ids"), Ok(()));
     assert_eq!(
-        ensure_sorted_unique([1u32, 5, 3]),
-        Err(ConvertError::Unsorted { path: "[2]".into() })
+        sorted_unique(&[1u32, 5, 3], id, "ids"),
+        Err(ConvertError::Unsorted {
+            path: "ids[2]".into()
+        })
     );
     assert_eq!(
-        ensure_sorted_unique([7u32, 7]),
+        sorted_unique(&[7u32, 7], id, "ids"),
         Err(ConvertError::Duplicate {
-            path: "[1]".into(),
+            path: "ids[1]".into(),
             key: "7".into()
         })
     );
@@ -443,6 +476,81 @@ fn a_conversion_error_becomes_an_error_detail_at_its_path() {
     // It travels: in the details of a status, as bytes.
     let decoded = v1::ErrorDetail::decode(detail.encode_to_vec().as_slice()).unwrap();
     assert_eq!(decoded, detail);
+    // A handler ends a conversion with `?`: the status says the same.
+    let status = tonic::Status::from(error.clone());
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+    assert_eq!(
+        status.message(),
+        "workload.role_sets[2].shape.tp: must divide the GPUs"
+    );
+    assert_eq!(detail_from_status(&status), Some(detail));
+    assert_eq!(
+        detail_from_status(&tonic::Status::from(&error)),
+        detail_from_status(&status)
+    );
+}
+
+#[test]
+fn an_error_detail_is_built_sent_and_read_back() {
+    // Every code, with the gRPC code it travels under.
+    let codes = [
+        v1::ErrorCode::InvalidArgument,
+        v1::ErrorCode::NotFound,
+        v1::ErrorCode::AlreadyExists,
+        v1::ErrorCode::FailedPrecondition,
+        v1::ErrorCode::NotLeader,
+        v1::ErrorCode::Conflict,
+        v1::ErrorCode::ResourceExhausted,
+        v1::ErrorCode::Internal,
+    ];
+    for code in codes {
+        let detail = error_detail(code, "workload_id", "no such workload");
+        assert_eq!(
+            detail,
+            v1::ErrorDetail {
+                code: code as i32,
+                field_path: "workload_id".into(),
+                message: "no such workload".into(),
+                reasons: Vec::new(),
+            }
+        );
+        let status = status_from_detail(&detail);
+        assert_eq!(status.code(), grpc_code(code), "{code:?}");
+        assert_eq!(status.message(), "no such workload");
+        assert_eq!(detail_from_status(&status), Some(detail));
+    }
+    // About the request as a whole: an empty path.
+    let whole = error_detail(v1::ErrorCode::NotLeader, "", "not the leader");
+    assert_eq!(whole.field_path, "");
+    assert_eq!(status_from_detail(&whole).code(), tonic::Code::Unavailable);
+    // Reasons ride along.
+    let mut refused = error_detail(v1::ErrorCode::ResourceExhausted, "", "no room");
+    refused.reasons = vec![v1::Reason::from(&located())];
+    assert_eq!(
+        detail_from_status(&status_from_detail(&refused)),
+        Some(refused)
+    );
+    // A code from a newer schema travels as UNKNOWN, and is kept.
+    let newer = v1::ErrorDetail {
+        code: 99,
+        ..error_detail(v1::ErrorCode::Internal, "", "new")
+    };
+    let status = status_from_detail(&newer);
+    assert_eq!(status.code(), tonic::Code::Unknown);
+    assert_eq!(detail_from_status(&status).unwrap().code, 99);
+    // A status that is not this API's has no detail.
+    assert_eq!(
+        detail_from_status(&tonic::Status::not_found("elsewhere")),
+        None
+    );
+    assert_eq!(
+        detail_from_status(&tonic::Status::with_details(
+            tonic::Code::Internal,
+            "garbage",
+            vec![0xff, 0xff, 0xff].into()
+        )),
+        None
+    );
 }
 
 #[test]
