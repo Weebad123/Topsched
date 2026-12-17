@@ -410,3 +410,371 @@ value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_RUNNING	2
 value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_FINISHED	3
 value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_WITHDRAWN	4
 value	.topsched.v1.WorkloadPhase.WORKLOAD_PHASE_REJECTED	5
+file	topsched/v1/state.proto
+message	.topsched.v1.RankAssignment	topsched/v1/state.proto
+field	.topsched.v1.RankAssignment.rank	1	singular	uint32	-
+field	.topsched.v1.RankAssignment.role	2	singular	string	-
+field	.topsched.v1.RankAssignment.gpu_id	3	singular	uint32	-
+field	.topsched.v1.RankAssignment.nic_id	4	optional	uint32	-
+message	.topsched.v1.PartitionClaim	topsched/v1/state.proto
+field	.topsched.v1.PartitionClaim.nvlink_domain_id	1	singular	uint32	-
+field	.topsched.v1.PartitionClaim.gpu_ids	2	repeated	uint32	-
+message	.topsched.v1.IsolationClaim	topsched/v1/state.proto
+field	.topsched.v1.IsolationClaim.ib_pkey	1	singular	uint32	oneof kind
+field	.topsched.v1.IsolationClaim.tenant_vni	2	singular	uint32	oneof kind
+message	.topsched.v1.BandwidthReservation	topsched/v1/state.proto
+field	.topsched.v1.BandwidthReservation.link_id	1	singular	uint32	-
+field	.topsched.v1.BandwidthReservation.mbps	2	singular	uint64	-
+message	.topsched.v1.Allocation	topsched/v1/state.proto
+field	.topsched.v1.Allocation.id	1	singular	string	-
+field	.topsched.v1.Allocation.workload_id	2	singular	string	-
+field	.topsched.v1.Allocation.attempt	3	singular	uint32	-
+field	.topsched.v1.Allocation.epoch	4	singular	uint64	-
+field	.topsched.v1.Allocation.ranks	5	repeated	message .topsched.v1.RankAssignment	-
+field	.topsched.v1.Allocation.partitions	6	repeated	message .topsched.v1.PartitionClaim	-
+field	.topsched.v1.Allocation.isolation	7	singular	message .topsched.v1.IsolationClaim	-
+field	.topsched.v1.Allocation.bandwidth	8	repeated	message .topsched.v1.BandwidthReservation	-
+field	.topsched.v1.Allocation.spares	9	repeated	uint32	-
+field	.topsched.v1.Allocation.state	10	singular	enum .topsched.v1.AllocationState	-
+message	.topsched.v1.DomainClaim	topsched/v1/state.proto
+field	.topsched.v1.DomainClaim.domain_id	1	singular	uint32	-
+field	.topsched.v1.DomainClaim.gpus	2	singular	uint32	-
+message	.topsched.v1.Reservation	topsched/v1/state.proto
+field	.topsched.v1.Reservation.id	1	singular	string	-
+field	.topsched.v1.Reservation.workload_id	2	singular	string	-
+field	.topsched.v1.Reservation.claims	3	repeated	message .topsched.v1.DomainClaim	-
+field	.topsched.v1.Reservation.created_at_ms	4	singular	uint64	-
+field	.topsched.v1.Reservation.expected_start_ms	5	singular	uint64	-
+field	.topsched.v1.Reservation.expires_at_ms	6	singular	uint64	-
+field	.topsched.v1.Reservation.state	7	singular	enum .topsched.v1.ReservationState	-
+message	.topsched.v1.BackfillWindow	topsched/v1/state.proto
+field	.topsched.v1.BackfillWindow.domain_id	1	singular	uint32	-
+field	.topsched.v1.BackfillWindow.free_until_ms	2	singular	uint64	-
+field	.topsched.v1.BackfillWindow.gpus	3	singular	uint32	-
+message	.topsched.v1.ScoreTermValue	topsched/v1/state.proto
+field	.topsched.v1.ScoreTermValue.term	1	singular	enum .topsched.v1.ScoreTerm	-
+field	.topsched.v1.ScoreTermValue.value	2	singular	uint64	-
+message	.topsched.v1.ScoreBreakdown	topsched/v1/state.proto
+field	.topsched.v1.ScoreBreakdown.terms	1	repeated	message .topsched.v1.ScoreTermValue	-
+field	.topsched.v1.ScoreBreakdown.total	2	singular	uint64	-
+message	.topsched.v1.DecisionRecord	topsched/v1/state.proto
+field	.topsched.v1.DecisionRecord.cycle	1	singular	uint64	-
+field	.topsched.v1.DecisionRecord.revision	2	singular	uint64	-
+field	.topsched.v1.DecisionRecord.policy_fingerprint	3	singular	uint64	-
+field	.topsched.v1.DecisionRecord.workload_id	4	optional	string	-
+field	.topsched.v1.DecisionRecord.kind	5	singular	enum .topsched.v1.DecisionKind	-
+field	.topsched.v1.DecisionRecord.admission	6	optional	string	-
+field	.topsched.v1.DecisionRecord.scope_domain_id	7	optional	uint32	-
+field	.topsched.v1.DecisionRecord.score	8	singular	message .topsched.v1.ScoreBreakdown	-
+field	.topsched.v1.DecisionRecord.top_reasons	9	repeated	message .topsched.v1.Reason	-
+field	.topsched.v1.DecisionRecord.notes	10	repeated	string	-
+message	.topsched.v1.CheckState	topsched/v1/state.proto
+field	.topsched.v1.CheckState.pending	1	singular	message .topsched.v1.CheckState.Pending	oneof kind
+field	.topsched.v1.CheckState.ready	2	singular	message .topsched.v1.CheckState.Ready	oneof kind
+field	.topsched.v1.CheckState.rejected	3	singular	message .topsched.v1.CheckState.Rejected	oneof kind
+message	.topsched.v1.CheckState.Pending	topsched/v1/state.proto
+message	.topsched.v1.CheckState.Ready	topsched/v1/state.proto
+message	.topsched.v1.CheckState.Rejected	topsched/v1/state.proto
+message	.topsched.v1.Signal	topsched/v1/state.proto
+field	.topsched.v1.Signal.fabric_ready	1	singular	message .topsched.v1.Signal.FabricReady	oneof kind
+field	.topsched.v1.Signal.fabric_failed	2	singular	message .topsched.v1.Signal.FabricFailed	oneof kind
+field	.topsched.v1.Signal.bound	3	singular	message .topsched.v1.Signal.Bound	oneof kind
+field	.topsched.v1.Signal.bind_failed	4	singular	message .topsched.v1.Signal.BindFailed	oneof kind
+field	.topsched.v1.Signal.started	5	singular	message .topsched.v1.Signal.Started	oneof kind
+field	.topsched.v1.Signal.job_finished	6	singular	message .topsched.v1.Signal.JobFinished	oneof kind
+field	.topsched.v1.Signal.release_confirmed	7	singular	message .topsched.v1.Signal.ReleaseConfirmed	oneof kind
+field	.topsched.v1.Signal.checkpoint_ack	8	singular	message .topsched.v1.Signal.CheckpointAck	oneof kind
+field	.topsched.v1.Signal.withdraw	9	singular	message .topsched.v1.Signal.Withdraw	oneof kind
+field	.topsched.v1.Signal.admission_check	10	singular	message .topsched.v1.Signal.AdmissionCheck	oneof kind
+field	.topsched.v1.Signal.spare_swap	11	singular	message .topsched.v1.Signal.SpareSwap	oneof kind
+field	.topsched.v1.Signal.scale_replicas	12	singular	message .topsched.v1.Signal.ScaleReplicas	oneof kind
+message	.topsched.v1.Signal.FabricReady	topsched/v1/state.proto
+field	.topsched.v1.Signal.FabricReady.allocation_id	1	singular	string	-
+message	.topsched.v1.Signal.FabricFailed	topsched/v1/state.proto
+field	.topsched.v1.Signal.FabricFailed.allocation_id	1	singular	string	-
+field	.topsched.v1.Signal.FabricFailed.detail	2	singular	string	-
+message	.topsched.v1.Signal.Bound	topsched/v1/state.proto
+field	.topsched.v1.Signal.Bound.allocation_id	1	singular	string	-
+message	.topsched.v1.Signal.BindFailed	topsched/v1/state.proto
+field	.topsched.v1.Signal.BindFailed.allocation_id	1	singular	string	-
+field	.topsched.v1.Signal.BindFailed.detail	2	singular	string	-
+message	.topsched.v1.Signal.Started	topsched/v1/state.proto
+field	.topsched.v1.Signal.Started.allocation_id	1	singular	string	-
+message	.topsched.v1.Signal.JobFinished	topsched/v1/state.proto
+field	.topsched.v1.Signal.JobFinished.workload_id	1	singular	string	-
+message	.topsched.v1.Signal.ReleaseConfirmed	topsched/v1/state.proto
+field	.topsched.v1.Signal.ReleaseConfirmed.allocation_id	1	singular	string	-
+message	.topsched.v1.Signal.CheckpointAck	topsched/v1/state.proto
+field	.topsched.v1.Signal.CheckpointAck.workload_id	1	singular	string	-
+message	.topsched.v1.Signal.Withdraw	topsched/v1/state.proto
+field	.topsched.v1.Signal.Withdraw.workload_id	1	singular	string	-
+message	.topsched.v1.Signal.AdmissionCheck	topsched/v1/state.proto
+field	.topsched.v1.Signal.AdmissionCheck.workload_id	1	singular	string	-
+field	.topsched.v1.Signal.AdmissionCheck.check	2	singular	string	-
+field	.topsched.v1.Signal.AdmissionCheck.state	3	singular	message .topsched.v1.CheckState	-
+message	.topsched.v1.Signal.SpareSwap	topsched/v1/state.proto
+field	.topsched.v1.Signal.SpareSwap.allocation_id	1	singular	string	-
+field	.topsched.v1.Signal.SpareSwap.failed_gpu_id	2	singular	uint32	-
+message	.topsched.v1.Signal.ScaleReplicas	topsched/v1/state.proto
+field	.topsched.v1.Signal.ScaleReplicas.workload_id	1	singular	string	-
+field	.topsched.v1.Signal.ScaleReplicas.replicas	2	singular	uint32	-
+message	.topsched.v1.Notice	topsched/v1/state.proto
+field	.topsched.v1.Notice.checkpoint_requested	1	singular	message .topsched.v1.Notice.CheckpointRequested	oneof kind
+field	.topsched.v1.Notice.preempt_requested	2	singular	message .topsched.v1.Notice.PreemptRequested	oneof kind
+field	.topsched.v1.Notice.release_requested	3	singular	message .topsched.v1.Notice.ReleaseRequested	oneof kind
+field	.topsched.v1.Notice.rebind_required	4	singular	message .topsched.v1.Notice.RebindRequired	oneof kind
+field	.topsched.v1.Notice.reservation_created	5	singular	message .topsched.v1.Notice.ReservationCreated	oneof kind
+field	.topsched.v1.Notice.warning	6	singular	message .topsched.v1.Notice.Warning	oneof kind
+message	.topsched.v1.Notice.CheckpointRequested	topsched/v1/state.proto
+field	.topsched.v1.Notice.CheckpointRequested.workload_id	1	singular	string	-
+field	.topsched.v1.Notice.CheckpointRequested.deadline_ms	2	singular	uint64	-
+field	.topsched.v1.Notice.CheckpointRequested.reason	3	singular	message .topsched.v1.Reason	-
+message	.topsched.v1.Notice.PreemptRequested	topsched/v1/state.proto
+field	.topsched.v1.Notice.PreemptRequested.victim_id	1	singular	string	-
+field	.topsched.v1.Notice.PreemptRequested.allocation_id	2	singular	string	-
+field	.topsched.v1.Notice.PreemptRequested.requester_id	3	singular	string	-
+field	.topsched.v1.Notice.PreemptRequested.deadline_ms	4	singular	uint64	-
+message	.topsched.v1.Notice.ReleaseRequested	topsched/v1/state.proto
+field	.topsched.v1.Notice.ReleaseRequested.allocation_id	1	singular	string	-
+message	.topsched.v1.Notice.RebindRequired	topsched/v1/state.proto
+field	.topsched.v1.Notice.RebindRequired.allocation_id	1	singular	string	-
+field	.topsched.v1.Notice.RebindRequired.added	2	repeated	uint32	-
+field	.topsched.v1.Notice.RebindRequired.removed	3	repeated	uint32	-
+message	.topsched.v1.Notice.ReservationCreated	topsched/v1/state.proto
+field	.topsched.v1.Notice.ReservationCreated.reservation_id	1	singular	string	-
+message	.topsched.v1.Notice.Warning	topsched/v1/state.proto
+field	.topsched.v1.Notice.Warning.code	1	singular	string	-
+field	.topsched.v1.Notice.Warning.detail	2	singular	string	-
+message	.topsched.v1.NoticeEvent	topsched/v1/state.proto
+field	.topsched.v1.NoticeEvent.cycle	1	singular	uint64	-
+field	.topsched.v1.NoticeEvent.seq	2	singular	uint32	-
+field	.topsched.v1.NoticeEvent.index	3	singular	uint32	-
+field	.topsched.v1.NoticeEvent.notice	4	singular	message .topsched.v1.Notice	-
+enum	.topsched.v1.AllocationState	topsched/v1/state.proto
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_UNSPECIFIED	0
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_COMMITTED	1
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_FABRIC_READY	2
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_BOUND	3
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_RUNNING	4
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_RELEASING	5
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_RELEASED	6
+value	.topsched.v1.AllocationState.ALLOCATION_STATE_ROLLED_BACK	7
+enum	.topsched.v1.ReservationState	topsched/v1/state.proto
+value	.topsched.v1.ReservationState.RESERVATION_STATE_UNSPECIFIED	0
+value	.topsched.v1.ReservationState.RESERVATION_STATE_ACTIVE	1
+value	.topsched.v1.ReservationState.RESERVATION_STATE_CONSUMED	2
+value	.topsched.v1.ReservationState.RESERVATION_STATE_EXPIRED	3
+value	.topsched.v1.ReservationState.RESERVATION_STATE_CANCELLED	4
+enum	.topsched.v1.ScoreTerm	topsched/v1/state.proto
+value	.topsched.v1.ScoreTerm.SCORE_TERM_UNSPECIFIED	0
+value	.topsched.v1.ScoreTerm.SCORE_TERM_HOPS	1
+value	.topsched.v1.ScoreTerm.SCORE_TERM_OVERSUB_CROSSINGS	2
+value	.topsched.v1.ScoreTerm.SCORE_TERM_FRAGMENTATION	3
+value	.topsched.v1.ScoreTerm.SCORE_TERM_HEALTH_RISK	4
+value	.topsched.v1.ScoreTerm.SCORE_TERM_RAIL_MISALIGNMENT	5
+value	.topsched.v1.ScoreTerm.SCORE_TERM_SPREAD	6
+value	.topsched.v1.ScoreTerm.SCORE_TERM_PERF	7
+enum	.topsched.v1.DecisionKind	topsched/v1/state.proto
+value	.topsched.v1.DecisionKind.DECISION_KIND_UNSPECIFIED	0
+value	.topsched.v1.DecisionKind.DECISION_KIND_PLACED	1
+value	.topsched.v1.DecisionKind.DECISION_KIND_PENDING	2
+value	.topsched.v1.DecisionKind.DECISION_KIND_REJECTED	3
+value	.topsched.v1.DecisionKind.DECISION_KIND_RESERVED	4
+value	.topsched.v1.DecisionKind.DECISION_KIND_BACKFILLED	5
+value	.topsched.v1.DecisionKind.DECISION_KIND_PREEMPTION_PLANNED	6
+value	.topsched.v1.DecisionKind.DECISION_KIND_PREEMPTION_EXECUTED	7
+value	.topsched.v1.DecisionKind.DECISION_KIND_ROLLED_BACK	8
+value	.topsched.v1.DecisionKind.DECISION_KIND_RELEASED	9
+value	.topsched.v1.DecisionKind.DECISION_KIND_RESIZED	10
+value	.topsched.v1.DecisionKind.DECISION_KIND_SPARE_SWAPPED	11
+value	.topsched.v1.DecisionKind.DECISION_KIND_WITHDRAWN	12
+value	.topsched.v1.DecisionKind.DECISION_KIND_LIFECYCLE_ADVANCED	13
+file	topsched/v1/admin.proto
+message	.topsched.v1.BootstrapRequest	topsched/v1/admin.proto
+field	.topsched.v1.BootstrapRequest.topology	1	singular	message .topsched.v1.TopologySpec	-
+field	.topsched.v1.BootstrapRequest.tenants	2	repeated	message .topsched.v1.Tenant	-
+field	.topsched.v1.BootstrapRequest.projects	3	repeated	message .topsched.v1.Project	-
+field	.topsched.v1.BootstrapRequest.queues	4	repeated	message .topsched.v1.Queue	-
+field	.topsched.v1.BootstrapRequest.classes	5	repeated	message .topsched.v1.PriorityClass	-
+field	.topsched.v1.BootstrapRequest.policy_toml	6	singular	string	-
+message	.topsched.v1.BootstrapResponse	topsched/v1/admin.proto
+field	.topsched.v1.BootstrapResponse.revision	1	singular	uint64	-
+field	.topsched.v1.BootstrapResponse.changed	2	singular	bool	-
+message	.topsched.v1.GetTopologyRequest	topsched/v1/admin.proto
+field	.topsched.v1.GetTopologyRequest.level	1	optional	enum .topsched.v1.TopologyLevel	-
+field	.topsched.v1.GetTopologyRequest.page	2	singular	message .topsched.v1.PageRequest	-
+message	.topsched.v1.GetTopologyResponse	topsched/v1/admin.proto
+field	.topsched.v1.GetTopologyResponse.summary	1	singular	message .topsched.v1.TopologySummary	-
+field	.topsched.v1.GetTopologyResponse.domains	2	repeated	message .topsched.v1.Domain	-
+field	.topsched.v1.GetTopologyResponse.page	3	singular	message .topsched.v1.PageInfo	-
+message	.topsched.v1.GetDomainRequest	topsched/v1/admin.proto
+field	.topsched.v1.GetDomainRequest.domain_id	1	singular	uint32	-
+message	.topsched.v1.GetDomainResponse	topsched/v1/admin.proto
+field	.topsched.v1.GetDomainResponse.domain	1	singular	message .topsched.v1.Domain	-
+field	.topsched.v1.GetDomainResponse.children	2	repeated	message .topsched.v1.Domain	-
+field	.topsched.v1.GetDomainResponse.gpus	3	repeated	message .topsched.v1.Gpu	-
+field	.topsched.v1.GetDomainResponse.uplinks	4	repeated	message .topsched.v1.Link	-
+field	.topsched.v1.GetDomainResponse.free	5	repeated	message .topsched.v1.GpuModelCount	-
+message	.topsched.v1.ListAllocationsRequest	topsched/v1/admin.proto
+field	.topsched.v1.ListAllocationsRequest.page	1	singular	message .topsched.v1.PageRequest	-
+field	.topsched.v1.ListAllocationsRequest.states	2	repeated	enum .topsched.v1.AllocationState	-
+field	.topsched.v1.ListAllocationsRequest.workload_id	3	optional	string	-
+message	.topsched.v1.ListAllocationsResponse	topsched/v1/admin.proto
+field	.topsched.v1.ListAllocationsResponse.allocations	1	repeated	message .topsched.v1.Allocation	-
+field	.topsched.v1.ListAllocationsResponse.page	2	singular	message .topsched.v1.PageInfo	-
+message	.topsched.v1.ListReservationsRequest	topsched/v1/admin.proto
+field	.topsched.v1.ListReservationsRequest.page	1	singular	message .topsched.v1.PageRequest	-
+field	.topsched.v1.ListReservationsRequest.states	2	repeated	enum .topsched.v1.ReservationState	-
+field	.topsched.v1.ListReservationsRequest.workload_id	3	optional	string	-
+message	.topsched.v1.ListReservationsResponse	topsched/v1/admin.proto
+field	.topsched.v1.ListReservationsResponse.reservations	1	repeated	message .topsched.v1.Reservation	-
+field	.topsched.v1.ListReservationsResponse.page	2	singular	message .topsched.v1.PageInfo	-
+message	.topsched.v1.PushSignalRequest	topsched/v1/admin.proto
+field	.topsched.v1.PushSignalRequest.signal	1	singular	message .topsched.v1.Signal	-
+message	.topsched.v1.PushSignalResponse	topsched/v1/admin.proto
+message	.topsched.v1.SetHealthRequest	topsched/v1/admin.proto
+field	.topsched.v1.SetHealthRequest.record	1	singular	message .topsched.v1.HealthRecord	-
+message	.topsched.v1.SetHealthResponse	topsched/v1/admin.proto
+field	.topsched.v1.SetHealthResponse.revision	1	singular	uint64	-
+message	.topsched.v1.FaultSpec	topsched/v1/admin.proto
+field	.topsched.v1.FaultSpec.gpu_fault	1	singular	message .topsched.v1.FaultSpec.GpuFault	oneof kind
+field	.topsched.v1.FaultSpec.link_down	2	singular	message .topsched.v1.FaultSpec.LinkDown	oneof kind
+field	.topsched.v1.FaultSpec.node_down	3	singular	message .topsched.v1.FaultSpec.NodeDown	oneof kind
+field	.topsched.v1.FaultSpec.plane_down	4	singular	message .topsched.v1.FaultSpec.PlaneDown	oneof kind
+field	.topsched.v1.FaultSpec.repair_component	5	singular	message .topsched.v1.FaultSpec.RepairComponent	oneof kind
+message	.topsched.v1.FaultSpec.GpuFault	topsched/v1/admin.proto
+field	.topsched.v1.FaultSpec.GpuFault.gpu_id	1	singular	uint32	-
+field	.topsched.v1.FaultSpec.GpuFault.state	2	singular	enum .topsched.v1.HealthState	-
+field	.topsched.v1.FaultSpec.GpuFault.reason	3	singular	string	-
+message	.topsched.v1.FaultSpec.LinkDown	topsched/v1/admin.proto
+field	.topsched.v1.FaultSpec.LinkDown.link_id	1	singular	uint32	-
+message	.topsched.v1.FaultSpec.NodeDown	topsched/v1/admin.proto
+field	.topsched.v1.FaultSpec.NodeDown.node_id	1	singular	uint32	-
+message	.topsched.v1.FaultSpec.PlaneDown	topsched/v1/admin.proto
+field	.topsched.v1.FaultSpec.PlaneDown.plane_id	1	singular	uint32	-
+message	.topsched.v1.FaultSpec.RepairComponent	topsched/v1/admin.proto
+field	.topsched.v1.FaultSpec.RepairComponent.component	1	singular	message .topsched.v1.ComponentRef	-
+message	.topsched.v1.InjectFaultRequest	topsched/v1/admin.proto
+field	.topsched.v1.InjectFaultRequest.fault	1	singular	message .topsched.v1.FaultSpec	-
+message	.topsched.v1.InjectFaultResponse	topsched/v1/admin.proto
+field	.topsched.v1.InjectFaultResponse.applied	1	repeated	message .topsched.v1.HealthRecord	-
+field	.topsched.v1.InjectFaultResponse.revision	2	singular	uint64	-
+message	.topsched.v1.TriggerCycleRequest	topsched/v1/admin.proto
+message	.topsched.v1.TriggerCycleResponse	topsched/v1/admin.proto
+field	.topsched.v1.TriggerCycleResponse.accepted	1	singular	bool	-
+message	.topsched.v1.GetPolicyRequest	topsched/v1/admin.proto
+message	.topsched.v1.GetPolicyResponse	topsched/v1/admin.proto
+field	.topsched.v1.GetPolicyResponse.name	1	singular	string	-
+field	.topsched.v1.GetPolicyResponse.version	2	singular	uint32	-
+field	.topsched.v1.GetPolicyResponse.policy_toml	3	singular	string	-
+field	.topsched.v1.GetPolicyResponse.fingerprint	4	singular	uint64	-
+message	.topsched.v1.SetPolicyRequest	topsched/v1/admin.proto
+field	.topsched.v1.SetPolicyRequest.name	1	singular	string	-
+field	.topsched.v1.SetPolicyRequest.version	2	singular	uint32	-
+field	.topsched.v1.SetPolicyRequest.policy_toml	3	singular	string	-
+field	.topsched.v1.SetPolicyRequest.expected_revision	4	optional	uint64	-
+message	.topsched.v1.SetPolicyResponse	topsched/v1/admin.proto
+field	.topsched.v1.SetPolicyResponse.revision	1	singular	uint64	-
+message	.topsched.v1.GetMetricsRequest	topsched/v1/admin.proto
+message	.topsched.v1.GetMetricsResponse	topsched/v1/admin.proto
+field	.topsched.v1.GetMetricsResponse.prometheus_text	1	singular	string	-
+service	.topsched.v1.AdminService	topsched/v1/admin.proto
+rpc	.topsched.v1.AdminService.Bootstrap	.topsched.v1.BootstrapRequest	.topsched.v1.BootstrapResponse	unary
+rpc	.topsched.v1.AdminService.GetTopology	.topsched.v1.GetTopologyRequest	.topsched.v1.GetTopologyResponse	unary
+rpc	.topsched.v1.AdminService.GetDomain	.topsched.v1.GetDomainRequest	.topsched.v1.GetDomainResponse	unary
+rpc	.topsched.v1.AdminService.ListAllocations	.topsched.v1.ListAllocationsRequest	.topsched.v1.ListAllocationsResponse	unary
+rpc	.topsched.v1.AdminService.ListReservations	.topsched.v1.ListReservationsRequest	.topsched.v1.ListReservationsResponse	unary
+rpc	.topsched.v1.AdminService.PushSignal	.topsched.v1.PushSignalRequest	.topsched.v1.PushSignalResponse	unary
+rpc	.topsched.v1.AdminService.SetHealth	.topsched.v1.SetHealthRequest	.topsched.v1.SetHealthResponse	unary
+rpc	.topsched.v1.AdminService.InjectFault	.topsched.v1.InjectFaultRequest	.topsched.v1.InjectFaultResponse	unary
+rpc	.topsched.v1.AdminService.TriggerCycle	.topsched.v1.TriggerCycleRequest	.topsched.v1.TriggerCycleResponse	unary
+rpc	.topsched.v1.AdminService.GetPolicy	.topsched.v1.GetPolicyRequest	.topsched.v1.GetPolicyResponse	unary
+rpc	.topsched.v1.AdminService.SetPolicy	.topsched.v1.SetPolicyRequest	.topsched.v1.SetPolicyResponse	unary
+rpc	.topsched.v1.AdminService.GetMetrics	.topsched.v1.GetMetricsRequest	.topsched.v1.GetMetricsResponse	unary
+file	topsched/v1/scheduler.proto
+message	.topsched.v1.SubmitWorkloadRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.SubmitWorkloadRequest.workload	1	singular	message .topsched.v1.Workload	-
+message	.topsched.v1.SubmitWorkloadResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.SubmitWorkloadResponse.workload_id	1	singular	string	-
+field	.topsched.v1.SubmitWorkloadResponse.revision	2	singular	uint64	-
+message	.topsched.v1.WithdrawWorkloadRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.WithdrawWorkloadRequest.workload_id	1	singular	string	-
+message	.topsched.v1.WithdrawWorkloadResponse	topsched/v1/scheduler.proto
+message	.topsched.v1.GetWorkloadRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.GetWorkloadRequest.workload_id	1	singular	string	-
+message	.topsched.v1.GetWorkloadResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.GetWorkloadResponse.view	1	singular	message .topsched.v1.WorkloadView	-
+message	.topsched.v1.ListWorkloadsRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.ListWorkloadsRequest.page	1	singular	message .topsched.v1.PageRequest	-
+field	.topsched.v1.ListWorkloadsRequest.queue_id	2	optional	string	-
+field	.topsched.v1.ListWorkloadsRequest.tenant_id	3	optional	string	-
+field	.topsched.v1.ListWorkloadsRequest.phases	4	repeated	enum .topsched.v1.WorkloadPhase	-
+message	.topsched.v1.ListWorkloadsResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.ListWorkloadsResponse.workloads	1	repeated	message .topsched.v1.WorkloadView	-
+field	.topsched.v1.ListWorkloadsResponse.page	2	singular	message .topsched.v1.PageInfo	-
+message	.topsched.v1.ResizeWorkloadRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.ResizeWorkloadRequest.workload_id	1	singular	string	-
+field	.topsched.v1.ResizeWorkloadRequest.replicas	2	singular	uint32	-
+message	.topsched.v1.ResizeWorkloadResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.ResizeWorkloadResponse.revision	1	singular	uint64	-
+message	.topsched.v1.PreviewPlacementRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.PreviewPlacementRequest.workload	1	singular	message .topsched.v1.Workload	-
+message	.topsched.v1.PreviewPlacementResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.PreviewPlacementResponse.placeable	1	singular	bool	-
+field	.topsched.v1.PreviewPlacementResponse.ranks	2	repeated	message .topsched.v1.RankAssignment	-
+field	.topsched.v1.PreviewPlacementResponse.spares	3	repeated	uint32	-
+field	.topsched.v1.PreviewPlacementResponse.score	4	singular	message .topsched.v1.ScoreBreakdown	-
+field	.topsched.v1.PreviewPlacementResponse.scope_domain_id	5	optional	uint32	-
+field	.topsched.v1.PreviewPlacementResponse.reasons	6	singular	message .topsched.v1.ReasonTrail	-
+message	.topsched.v1.ExplainRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.ExplainRequest.workload_id	1	singular	string	-
+message	.topsched.v1.ExplainResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.ExplainResponse.latest	1	singular	message .topsched.v1.DecisionRecord	-
+message	.topsched.v1.GetQueueStatusRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.GetQueueStatusRequest.queue_id	1	singular	string	-
+message	.topsched.v1.QueueQuotaUsage	topsched/v1/scheduler.proto
+field	.topsched.v1.QueueQuotaUsage.model	1	singular	message .topsched.v1.GpuModel	-
+field	.topsched.v1.QueueQuotaUsage.guaranteed	2	singular	uint32	-
+field	.topsched.v1.QueueQuotaUsage.limit	3	singular	uint32	-
+field	.topsched.v1.QueueQuotaUsage.in_use	4	singular	uint32	-
+message	.topsched.v1.QueuedWorkload	topsched/v1/scheduler.proto
+field	.topsched.v1.QueuedWorkload.workload_id	1	singular	string	-
+field	.topsched.v1.QueuedWorkload.position	2	singular	uint32	-
+field	.topsched.v1.QueuedWorkload.effective_priority	3	singular	sint64	-
+message	.topsched.v1.GetQueueStatusResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.GetQueueStatusResponse.pending	1	singular	uint32	-
+field	.topsched.v1.GetQueueStatusResponse.running	2	singular	uint32	-
+field	.topsched.v1.GetQueueStatusResponse.standing_bp	3	singular	uint64	-
+field	.topsched.v1.GetQueueStatusResponse.usage	4	repeated	message .topsched.v1.QueueQuotaUsage	-
+field	.topsched.v1.GetQueueStatusResponse.reservations	5	repeated	message .topsched.v1.Reservation	-
+field	.topsched.v1.GetQueueStatusResponse.order	6	repeated	message .topsched.v1.QueuedWorkload	-
+message	.topsched.v1.GetClusterStatusRequest	topsched/v1/scheduler.proto
+message	.topsched.v1.GetClusterStatusResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.GetClusterStatusResponse.leader	1	singular	bool	-
+field	.topsched.v1.GetClusterStatusResponse.epoch	2	singular	uint64	-
+field	.topsched.v1.GetClusterStatusResponse.mirror_revision	3	singular	uint64	-
+field	.topsched.v1.GetClusterStatusResponse.last_cycle_ms	4	optional	uint64	-
+field	.topsched.v1.GetClusterStatusResponse.pending	5	singular	uint32	-
+field	.topsched.v1.GetClusterStatusResponse.running	6	singular	uint32	-
+field	.topsched.v1.GetClusterStatusResponse.free_gpus	7	repeated	message .topsched.v1.GpuModelCount	-
+field	.topsched.v1.GetClusterStatusResponse.topology	8	singular	message .topsched.v1.TopologySummary	-
+message	.topsched.v1.WatchNoticesRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.WatchNoticesRequest.from_cycle	1	optional	uint64	-
+message	.topsched.v1.WatchNoticesResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.WatchNoticesResponse.event	1	singular	message .topsched.v1.NoticeEvent	-
+message	.topsched.v1.WatchDecisionsRequest	topsched/v1/scheduler.proto
+field	.topsched.v1.WatchDecisionsRequest.workload_id	1	optional	string	-
+message	.topsched.v1.WatchDecisionsResponse	topsched/v1/scheduler.proto
+field	.topsched.v1.WatchDecisionsResponse.record	1	singular	message .topsched.v1.DecisionRecord	-
+service	.topsched.v1.SchedulerService	topsched/v1/scheduler.proto
+rpc	.topsched.v1.SchedulerService.SubmitWorkload	.topsched.v1.SubmitWorkloadRequest	.topsched.v1.SubmitWorkloadResponse	unary
+rpc	.topsched.v1.SchedulerService.WithdrawWorkload	.topsched.v1.WithdrawWorkloadRequest	.topsched.v1.WithdrawWorkloadResponse	unary
+rpc	.topsched.v1.SchedulerService.GetWorkload	.topsched.v1.GetWorkloadRequest	.topsched.v1.GetWorkloadResponse	unary
+rpc	.topsched.v1.SchedulerService.ListWorkloads	.topsched.v1.ListWorkloadsRequest	.topsched.v1.ListWorkloadsResponse	unary
+rpc	.topsched.v1.SchedulerService.ResizeWorkload	.topsched.v1.ResizeWorkloadRequest	.topsched.v1.ResizeWorkloadResponse	unary
+rpc	.topsched.v1.SchedulerService.PreviewPlacement	.topsched.v1.PreviewPlacementRequest	.topsched.v1.PreviewPlacementResponse	unary
+rpc	.topsched.v1.SchedulerService.Explain	.topsched.v1.ExplainRequest	.topsched.v1.ExplainResponse	unary
+rpc	.topsched.v1.SchedulerService.GetQueueStatus	.topsched.v1.GetQueueStatusRequest	.topsched.v1.GetQueueStatusResponse	unary
+rpc	.topsched.v1.SchedulerService.GetClusterStatus	.topsched.v1.GetClusterStatusRequest	.topsched.v1.GetClusterStatusResponse	unary
+rpc	.topsched.v1.SchedulerService.WatchNotices	.topsched.v1.WatchNoticesRequest	.topsched.v1.WatchNoticesResponse	server-streaming
+rpc	.topsched.v1.SchedulerService.WatchDecisions	.topsched.v1.WatchDecisionsRequest	.topsched.v1.WatchDecisionsResponse	server-streaming

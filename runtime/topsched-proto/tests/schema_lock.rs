@@ -113,6 +113,131 @@ fn the_lock_records_the_shared_types_as_published() {
     assert!(lock.starts_with("# The schema lock of topsched.v1."));
 }
 
+#[test]
+fn the_lock_records_the_state_types_as_published() {
+    let lock =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.lock")).unwrap();
+    for line in [
+        "file\ttopsched/v1/state.proto",
+        "message\t.topsched.v1.IsolationClaim\ttopsched/v1/state.proto",
+        "field\t.topsched.v1.IsolationClaim.ib_pkey\t1\tsingular\tuint32\toneof kind",
+        "field\t.topsched.v1.IsolationClaim.tenant_vni\t2\tsingular\tuint32\toneof kind",
+        "field\t.topsched.v1.Allocation.isolation\t7\tsingular\tmessage \
+         .topsched.v1.IsolationClaim\t-",
+        "field\t.topsched.v1.Allocation.state\t10\tsingular\tenum .topsched.v1.AllocationState\t-",
+        "field\t.topsched.v1.RankAssignment.nic_id\t4\toptional\tuint32\t-",
+        "field\t.topsched.v1.DecisionRecord.scope_domain_id\t7\toptional\tuint32\t-",
+        "field\t.topsched.v1.ScoreBreakdown.terms\t1\trepeated\tmessage \
+         .topsched.v1.ScoreTermValue\t-",
+        "field\t.topsched.v1.ScoreBreakdown.total\t2\tsingular\tuint64\t-",
+        "field\t.topsched.v1.CheckState.rejected\t3\tsingular\tmessage \
+         .topsched.v1.CheckState.Rejected\toneof kind",
+        "field\t.topsched.v1.Signal.admission_check\t10\tsingular\tmessage \
+         .topsched.v1.Signal.AdmissionCheck\toneof kind",
+        "field\t.topsched.v1.Signal.scale_replicas\t12\tsingular\tmessage \
+         .topsched.v1.Signal.ScaleReplicas\toneof kind",
+        "field\t.topsched.v1.Notice.warning\t6\tsingular\tmessage \
+         .topsched.v1.Notice.Warning\toneof kind",
+        "field\t.topsched.v1.NoticeEvent.cycle\t1\tsingular\tuint64\t-",
+        "field\t.topsched.v1.NoticeEvent.seq\t2\tsingular\tuint32\t-",
+        "field\t.topsched.v1.NoticeEvent.index\t3\tsingular\tuint32\t-",
+        "field\t.topsched.v1.NoticeEvent.notice\t4\tsingular\tmessage .topsched.v1.Notice\t-",
+        "value\t.topsched.v1.AllocationState.ALLOCATION_STATE_ROLLED_BACK\t7",
+        "value\t.topsched.v1.ReservationState.RESERVATION_STATE_CANCELLED\t4",
+        "value\t.topsched.v1.ScoreTerm.SCORE_TERM_PERF\t7",
+        "value\t.topsched.v1.DecisionKind.DECISION_KIND_LIFECYCLE_ADVANCED\t13",
+    ] {
+        assert!(
+            lock.lines().any(|locked| locked == line),
+            "not in the lock: {line}"
+        );
+    }
+}
+
+#[test]
+fn the_lock_records_both_services_and_every_rpc_as_published() {
+    let lock =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("schema.lock")).unwrap();
+    // Written out by hand: the services, where they are, and each RPC
+    // with whether it streams.
+    let services = [
+        (
+            "SchedulerService",
+            "topsched/v1/scheduler.proto",
+            &[
+                ("SubmitWorkload", "unary"),
+                ("WithdrawWorkload", "unary"),
+                ("GetWorkload", "unary"),
+                ("ListWorkloads", "unary"),
+                ("ResizeWorkload", "unary"),
+                ("PreviewPlacement", "unary"),
+                ("Explain", "unary"),
+                ("GetQueueStatus", "unary"),
+                ("GetClusterStatus", "unary"),
+                ("WatchNotices", "server-streaming"),
+                ("WatchDecisions", "server-streaming"),
+            ][..],
+        ),
+        (
+            "AdminService",
+            "topsched/v1/admin.proto",
+            &[
+                ("Bootstrap", "unary"),
+                ("GetTopology", "unary"),
+                ("GetDomain", "unary"),
+                ("ListAllocations", "unary"),
+                ("ListReservations", "unary"),
+                ("PushSignal", "unary"),
+                ("SetHealth", "unary"),
+                ("InjectFault", "unary"),
+                ("TriggerCycle", "unary"),
+                ("GetPolicy", "unary"),
+                ("SetPolicy", "unary"),
+                ("GetMetrics", "unary"),
+            ][..],
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (service, file, rpcs) in services {
+        expected.push(format!("service\t.topsched.v1.{service}\t{file}"));
+        for (rpc, streaming) in rpcs {
+            expected.push(format!(
+                "rpc\t.topsched.v1.{service}.{rpc}\t.topsched.v1.{rpc}Request\t\
+                 .topsched.v1.{rpc}Response\t{streaming}"
+            ));
+        }
+    }
+    let mut locked: Vec<&str> = lock
+        .lines()
+        .filter(|line| line.starts_with("service\t") || line.starts_with("rpc\t"))
+        .collect();
+    locked.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(locked, expected);
+    // What the two fields the request pinned down look like on the wire.
+    for line in [
+        "field\t.topsched.v1.GetQueueStatusResponse.standing_bp\t3\tsingular\tuint64\t-",
+        "field\t.topsched.v1.QueuedWorkload.workload_id\t1\tsingular\tstring\t-",
+        "field\t.topsched.v1.QueuedWorkload.position\t2\tsingular\tuint32\t-",
+        "field\t.topsched.v1.QueuedWorkload.effective_priority\t3\tsingular\tsint64\t-",
+        "field\t.topsched.v1.FaultSpec.gpu_fault\t1\tsingular\tmessage \
+         .topsched.v1.FaultSpec.GpuFault\toneof kind",
+        "field\t.topsched.v1.FaultSpec.link_down\t2\tsingular\tmessage \
+         .topsched.v1.FaultSpec.LinkDown\toneof kind",
+        "field\t.topsched.v1.FaultSpec.node_down\t3\tsingular\tmessage \
+         .topsched.v1.FaultSpec.NodeDown\toneof kind",
+        "field\t.topsched.v1.FaultSpec.plane_down\t4\tsingular\tmessage \
+         .topsched.v1.FaultSpec.PlaneDown\toneof kind",
+        "field\t.topsched.v1.FaultSpec.repair_component\t5\tsingular\tmessage \
+         .topsched.v1.FaultSpec.RepairComponent\toneof kind",
+    ] {
+        assert!(
+            lock.lines().any(|locked| locked == line),
+            "not in the lock: {line}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------
 // The lock catches what it is there to catch
 // ---------------------------------------------------------------------

@@ -1,3 +1,289 @@
+// The scheduler's API for operators, the simulator and tests: bootstrap a
+// cluster, look inside it, push signals, set health, inject faults and
+// change the policy.
+//
+// Every RPC has a request and a response message of its own, named after
+// it. A failed call carries an `ErrorDetail` in the details of its status.
 syntax = "proto3";
 
 package topsched.v1;
+
+import "topsched/v1/common.proto";
+import "topsched/v1/state.proto";
+import "topsched/v1/topology.proto";
+import "topsched/v1/workload.proto";
+
+// The request of `Bootstrap`: what a store must hold before a scheduler
+// can start on it.
+message BootstrapRequest {
+  // The cluster. Required.
+  TopologySpec topology = 1;
+  // The tenants, by ID, each once.
+  repeated Tenant tenants = 2;
+  // The projects, by ID, each once. Each belongs to one of `tenants`.
+  repeated Project projects = 3;
+  // The queues, by ID, each once. Each belongs to one of `tenants` and
+  // allows only classes of `classes`.
+  repeated Queue queues = 4;
+  // The priority classes, by name, each once.
+  repeated PriorityClass classes = 5;
+  // The policy cycles run under, as TOML. Empty for the default policy.
+  string policy_toml = 6;
+}
+
+// The response of `Bootstrap`.
+message BootstrapResponse {
+  // The store revision after the call.
+  uint64 revision = 1;
+  // Whether the call wrote anything. Bootstrapping a store that already
+  // holds what is given writes nothing.
+  bool changed = 2;
+}
+
+// The request of `GetTopology`.
+message GetTopologyRequest {
+  // If set, only the domains of this level. Never unspecified when
+  // present.
+  optional TopologyLevel level = 1;
+  // Which page of domains to return.
+  PageRequest page = 2;
+}
+
+// The response of `GetTopology`.
+message GetTopologyResponse {
+  // The topology at a glance.
+  TopologySummary summary = 1;
+  // The domains of the page, by ID.
+  repeated Domain domains = 2;
+  // Where the page stands.
+  PageInfo page = 3;
+}
+
+// The request of `GetDomain`.
+message GetDomainRequest {
+  // The domain to describe.
+  uint32 domain_id = 1;
+}
+
+// The response of `GetDomain`.
+message GetDomainResponse {
+  // The domain.
+  Domain domain = 1;
+  // The domains directly inside it, by ID.
+  repeated Domain children = 2;
+  // The GPUs inside it, at any depth, by ID.
+  repeated Gpu gpus = 3;
+  // The links that leave it, by ID.
+  repeated Link uplinks = 4;
+  // The free GPUs inside it of each model, in the order models sort,
+  // each model once.
+  repeated GpuModelCount free = 5;
+}
+
+// The request of `ListAllocations`.
+message ListAllocationsRequest {
+  // Which page to return.
+  PageRequest page = 1;
+  // If not empty, only allocations in one of these states. Never
+  // unspecified, and each state once.
+  repeated AllocationState states = 2;
+  // If set, only the allocations of this workload.
+  optional string workload_id = 3;
+}
+
+// The response of `ListAllocations`.
+message ListAllocationsResponse {
+  // The allocations of the page, by ID.
+  repeated Allocation allocations = 1;
+  // Where the page stands.
+  PageInfo page = 2;
+}
+
+// The request of `ListReservations`.
+message ListReservationsRequest {
+  // Which page to return.
+  PageRequest page = 1;
+  // If not empty, only reservations in one of these states. Never
+  // unspecified, and each state once.
+  repeated ReservationState states = 2;
+  // If set, only the reservations of this workload.
+  optional string workload_id = 3;
+}
+
+// The response of `ListReservations`.
+message ListReservationsResponse {
+  // The reservations of the page, by ID.
+  repeated Reservation reservations = 1;
+  // Where the page stands.
+  PageInfo page = 2;
+}
+
+// The request of `PushSignal`.
+message PushSignalRequest {
+  // What happened. Required.
+  Signal signal = 1;
+}
+
+// The response of `PushSignal`. Empty: the signal is taken up by the
+// scheduler's next cycle.
+message PushSignalResponse {}
+
+// The request of `SetHealth`.
+message SetHealthRequest {
+  // The health of one component. Required.
+  HealthRecord record = 1;
+}
+
+// The response of `SetHealth`.
+message SetHealthResponse {
+  // The store revision at which the record was written.
+  uint64 revision = 1;
+}
+
+// A fault to inject, or a repair.
+message FaultSpec {
+  // One GPU enters a state.
+  message GpuFault {
+    // The GPU.
+    uint32 gpu_id = 1;
+    // The state it enters. Never unspecified.
+    HealthState state = 2;
+    // Why, for the health record.
+    string reason = 3;
+  }
+
+  // A link goes down: it is quarantined.
+  message LinkDown {
+    // The link.
+    uint32 link_id = 1;
+  }
+
+  // A node goes down: it and every GPU and NIC in it are quarantined.
+  message NodeDown {
+    // The node.
+    uint32 node_id = 1;
+  }
+
+  // A fabric plane goes down: it is quarantined.
+  message PlaneDown {
+    // The plane.
+    uint32 plane_id = 1;
+  }
+
+  // A component is repaired: it is healthy again.
+  message RepairComponent {
+    // The component. Required.
+    ComponentRef component = 1;
+  }
+
+  // Which fault.
+  oneof kind {
+    // One GPU enters a state.
+    GpuFault gpu_fault = 1;
+    // A link goes down.
+    LinkDown link_down = 2;
+    // A node goes down.
+    NodeDown node_down = 3;
+    // A fabric plane goes down.
+    PlaneDown plane_down = 4;
+    // A component is repaired.
+    RepairComponent repair_component = 5;
+  }
+}
+
+// The request of `InjectFault`.
+message InjectFaultRequest {
+  // The fault. Required.
+  FaultSpec fault = 1;
+}
+
+// The response of `InjectFault`.
+message InjectFaultResponse {
+  // The health records the fault was written as, by component.
+  repeated HealthRecord applied = 1;
+  // The store revision at which they were written.
+  uint64 revision = 2;
+}
+
+// The request of `TriggerCycle`.
+message TriggerCycleRequest {}
+
+// The response of `TriggerCycle`.
+message TriggerCycleResponse {
+  // Whether a cycle was asked for. False if the answering server does not
+  // lead or is shutting down.
+  bool accepted = 1;
+}
+
+// The request of `GetPolicy`.
+message GetPolicyRequest {}
+
+// The response of `GetPolicy`.
+message GetPolicyResponse {
+  // The name of the policy cycles run under.
+  string name = 1;
+  // Its version.
+  uint32 version = 2;
+  // The policy, as TOML.
+  string policy_toml = 3;
+  // The policy's fingerprint, as decision records carry it.
+  uint64 fingerprint = 4;
+}
+
+// The request of `SetPolicy`.
+message SetPolicyRequest {
+  // The policy's name.
+  string name = 1;
+  // Its version. A changed policy keeps its name and takes a new
+  // version: a version that exists is never overwritten.
+  uint32 version = 2;
+  // The policy, as TOML.
+  string policy_toml = 3;
+  // If set, the call goes through only if the store is still at this
+  // revision.
+  optional uint64 expected_revision = 4;
+}
+
+// The response of `SetPolicy`.
+message SetPolicyResponse {
+  // The store revision at which the policy was written.
+  uint64 revision = 1;
+}
+
+// The request of `GetMetrics`.
+message GetMetricsRequest {}
+
+// The response of `GetMetrics`.
+message GetMetricsResponse {
+  // The scheduler's metrics in the Prometheus text format.
+  string prometheus_text = 1;
+}
+
+// The scheduler, as operators, the simulator and tests see it.
+service AdminService {
+  // Writes what a store must hold before a scheduler can start on it.
+  // Idempotent: what is there already is left as it is.
+  rpc Bootstrap(BootstrapRequest) returns (BootstrapResponse);
+  // Returns the topology at a glance and its domains, a page at a time.
+  rpc GetTopology(GetTopologyRequest) returns (GetTopologyResponse);
+  // Describes one domain: what is inside it, what leaves it, what is free.
+  rpc GetDomain(GetDomainRequest) returns (GetDomainResponse);
+  // Lists allocations, a page at a time.
+  rpc ListAllocations(ListAllocationsRequest) returns (ListAllocationsResponse);
+  // Lists reservations, a page at a time.
+  rpc ListReservations(ListReservationsRequest) returns (ListReservationsResponse);
+  // Hands the scheduler a signal, for its next cycle.
+  rpc PushSignal(PushSignalRequest) returns (PushSignalResponse);
+  // Writes the health of one component.
+  rpc SetHealth(SetHealthRequest) returns (SetHealthResponse);
+  // Injects a fault, or a repair, as the health records it amounts to.
+  rpc InjectFault(InjectFaultRequest) returns (InjectFaultResponse);
+  // Asks for a cycle as soon as the scheduler's minimum gap allows.
+  rpc TriggerCycle(TriggerCycleRequest) returns (TriggerCycleResponse);
+  // Returns the policy cycles run under.
+  rpc GetPolicy(GetPolicyRequest) returns (GetPolicyResponse);
+  // Writes a new version of a policy and puts it in force.
+  rpc SetPolicy(SetPolicyRequest) returns (SetPolicyResponse);
+  // Returns the scheduler's metrics.
+  rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
+}

@@ -458,7 +458,22 @@ fn the_build_derives_eq_exactly_once_on_every_generated_type() {
         "{} types",
         found.len()
     );
-    let wrong: Vec<&(String, usize)> = found.iter().filter(|(_, count)| *count != 1).collect();
+    // A service's client and server are generic handles, not messages:
+    // they derive neither. Everything else derives exactly once.
+    let (services, messages): (Vec<_>, Vec<_>) =
+        found.iter().partition(|(name, _)| name.ends_with("<T>"));
+    let handles: Vec<&str> = services.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        handles,
+        [
+            "AdminServiceClient<T>",
+            "AdminServiceServer<T>",
+            "SchedulerServiceClient<T>",
+            "SchedulerServiceServer<T>",
+        ]
+    );
+    assert!(services.iter().all(|(_, count)| *count == 0));
+    let wrong: Vec<_> = messages.iter().filter(|(_, count)| *count != 1).collect();
     assert!(
         wrong.is_empty(),
         "types that do not derive Eq exactly once: {wrong:?}"

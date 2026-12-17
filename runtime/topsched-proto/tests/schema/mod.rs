@@ -166,6 +166,16 @@ const UNIT_WORDS: [&str; 39] = [
 /// More words of the same kind.
 const MORE_UNIT_WORDS: [&str; 2] = ["pct", "fraction"];
 
+/// Fields in basis points that are `uint64`, not `uint32`, and why. A
+/// ratio fits 32 bits; these are not ratios of a whole. The list is the
+/// schema's only exception to a rule, and `tests/contract_hygiene.rs`
+/// checks that every entry is still there and still needs it.
+pub const WIDE_BASIS_POINTS: &[(&str, &str)] = &[(
+    "topsched.v1.GetQueueStatusResponse.standing_bp",
+    "the core's fair-share standing is a u64 that is not capped at 10000: a queue far over its \
+     weighted share stands at many times it",
+)];
+
 fn is_numeric(kind: Type) -> bool {
     matches!(
         kind,
@@ -377,10 +387,15 @@ impl Linter<'_> {
             }
         };
         match last {
-            "ms" if name.contains('_') => want(Type::Uint64, "milliseconds (`_ms`)", self),
-            "mbps" if name.contains('_') => want(Type::Uint64, "megabits a second (`_mbps`)", self),
-            "mib" if name.contains('_') => want(Type::Uint64, "mebibytes (`_mib`)", self),
-            "bp" if name.contains('_') => want(Type::Uint32, "basis points (`_bp`)", self),
+            "ms" => want(Type::Uint64, "milliseconds (`_ms`)", self),
+            "mbps" => want(Type::Uint64, "megabits a second (`_mbps`)", self),
+            "mib" => want(Type::Uint64, "mebibytes (`_mib`)", self),
+            "bp" if WIDE_BASIS_POINTS.iter().any(|(wide, _)| *wide == element) => want(
+                Type::Uint64,
+                "basis points that are not capped (listed in WIDE_BASIS_POINTS)",
+                self,
+            ),
+            "bp" => want(Type::Uint32, "basis points (`_bp`)", self),
             "revision" | "epoch" => want(Type::Uint64, "revisions and epochs", self),
             "id" | "ids" if !matches!(kind, Type::String | Type::Uint32) => self.find(
                 "ID_TYPE",
@@ -571,10 +586,66 @@ fn comments(file: &FileDescriptorProto) -> BTreeMap<Vec<i32>, String> {
         .collect()
 }
 
+/// Every message and enum of `fds`, by fully qualified name, with the
+/// file that declares it.
+fn declarations(fds: &FileDescriptorSet) -> BTreeMap<String, &str> {
+    fn walk<'a>(
+        scope: &str,
+        file: &'a str,
+        messages: &[DescriptorProto],
+        into: &mut BTreeMap<String, &'a str>,
+    ) {
+        for message in messages {
+            let name = format!("{scope}.{}", message.name());
+            for nested in &message.enum_type {
+                into.insert(format!("{name}.{}", nested.name()), file);
+            }
+            walk(&name, file, &message.nested_type, into);
+            into.insert(name, file);
+        }
+    }
+    let mut declared = BTreeMap::new();
+    for file in &fds.file {
+        let scope = format!(".{}", file.package());
+        for enumeration in &file.enum_type {
+            declared.insert(format!("{scope}.{}", enumeration.name()), file.name());
+        }
+        walk(&scope, file.name(), &file.message_type, &mut declared);
+    }
+    declared
+}
+
+/// Every type a file refers to: in its fields, at any depth, and in its
+/// RPCs.
+fn referenced_types(file: &FileDescriptorProto) -> BTreeSet<String> {
+    fn walk(messages: &[DescriptorProto], into: &mut BTreeSet<String>) {
+        for message in messages {
+            for field in &message.field {
+                if !field.type_name().is_empty() {
+                    into.insert(field.type_name().to_owned());
+                }
+            }
+            walk(&message.nested_type, into);
+        }
+    }
+    let mut referenced = BTreeSet::new();
+    walk(&file.message_type, &mut referenced);
+    for method in file
+        .service
+        .iter()
+        .flat_map(|service| service.method.iter())
+    {
+        referenced.insert(method.input_type().to_owned());
+        referenced.insert(method.output_type().to_owned());
+    }
+    referenced
+}
+
 /// Every place where the files of `package` in `fds` break the schema's
 /// rules. Files of other packages, imports, are not looked at.
 pub fn lint(fds: &FileDescriptorSet, package: &str) -> Vec<Finding> {
     let entries = map_entries(fds);
+    let declared_in = declarations(fds);
     let mut findings = Vec::new();
     let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let directory = format!("{}/", package.replace('.', "/"));
@@ -637,7 +708,18 @@ pub fn lint(fds: &FileDescriptorSet, package: &str) -> Vec<Finding> {
         if !file.weak_dependency.is_empty() {
             linter.find("IMPORT_NO_WEAK", name, "a weak import");
         }
+        let uses: BTreeSet<&str> = referenced_types(file)
+            .iter()
+            .filter_map(|name| declared_in.get(name.as_str()).copied())
+            .collect();
         for dependency in &file.dependency {
+            if !uses.contains(dependency.as_str()) {
+                linter.find(
+                    "IMPORT_USED",
+                    name,
+                    format!("imports {dependency} and uses nothing it declares"),
+                );
+            }
             if dependency.starts_with("google/protobuf/") {
                 linter.find(
                     "NO_WELL_KNOWN_TYPES",

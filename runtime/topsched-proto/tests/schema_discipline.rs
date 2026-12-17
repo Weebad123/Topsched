@@ -679,6 +679,131 @@ fn imports_are_neither_public_nor_weak() {
     );
 }
 
+#[test]
+fn an_import_must_be_used() {
+    let other = api_file(
+        "// O.\nmessage Other {}\n\n// E.\nenum Mode {\n  // Unset.\n  MODE_UNSPECIFIED = 0;\n}\n",
+    );
+    let import = "import \"topsched/v1/other.proto\";\n\n";
+    let lint_main = |body: &str| {
+        let main = api_file(&format!("{import}{body}"));
+        findings_in(&[
+            ("topsched/v1/other.proto", &other),
+            ("topsched/v1/main.proto", &main),
+        ])
+    };
+    // Nothing of the import is named.
+    assert_eq!(
+        lint_main("// M.\nmessage M {\n  // A.\n  uint32 a = 1;\n}\n"),
+        expect(&[("IMPORT_USED", "topsched/v1/main.proto")])
+    );
+    // A field uses it; so does a field of a nested message; so does an
+    // enum of it.
+    assert_eq!(
+        lint_main("// M.\nmessage M {\n  // O.\n  Other other = 1;\n}\n"),
+        expect(&[])
+    );
+    assert_eq!(
+        lint_main(
+            "// M.\nmessage M {\n  // N.\n  message N {\n    // O.\n    repeated Other others = 1;\n  }\n  // N.\n  N n = 1;\n}\n"
+        ),
+        expect(&[])
+    );
+    assert_eq!(
+        lint_main("// M.\nmessage M {\n  // E.\n  Mode mode = 1;\n}\n"),
+        expect(&[])
+    );
+    // An RPC that takes or returns a type of the import uses it too; the
+    // RPC's own rules have their say about that.
+    assert_eq!(
+        lint_main(
+            "// The request.\nmessage GetRequest {}\n\n// S.\nservice FixtureService {\n  // Get.\n  rpc Get(GetRequest) returns (Other);\n}\n"
+        ),
+        expect(&[(
+            "RPC_RESPONSE_STANDARD_NAME",
+            "topsched.v1.FixtureService.Get"
+        )])
+    );
+}
+
+#[test]
+fn a_unit_alone_is_a_unit_too() {
+    // `mbps` is megabits a second whether or not anything comes before it.
+    let body = r#"
+// M.
+message M {
+  // Narrow bandwidth.
+  uint32 mbps = 1;
+  // Signed milliseconds.
+  int64 ms = 2;
+  // Narrow memory.
+  uint32 mib = 3;
+  // Wide basis points.
+  uint64 bp = 4;
+}
+
+// Fine.
+message Fine {
+  // Bandwidth.
+  uint64 mbps = 1;
+  // Milliseconds.
+  uint64 ms = 2;
+  // Memory.
+  uint64 mib = 3;
+  // Basis points.
+  uint32 bp = 4;
+}
+"#;
+    assert_eq!(
+        findings(body),
+        expect(&[
+            ("UNIT_TYPE", "topsched.v1.M.mbps"),
+            ("UNIT_TYPE", "topsched.v1.M.ms"),
+            ("UNIT_TYPE", "topsched.v1.M.mib"),
+            ("UNIT_TYPE", "topsched.v1.M.bp"),
+        ])
+    );
+}
+
+#[test]
+fn the_one_wide_ratio_is_wide_and_no_other_is() {
+    // The listed field must be uint64; a field of the same name anywhere
+    // else is held to the rule.
+    let fixture = |listed: &str, other: &str| {
+        format!(
+            "// The listed one.\nmessage GetQueueStatusResponse {{\n  // Standing.\n  {listed} standing_bp = 1;\n}}\n\n// Another.\nmessage Other {{\n  // Standing.\n  {other} standing_bp = 1;\n}}\n"
+        )
+    };
+    assert_eq!(findings(&fixture("uint64", "uint32")), expect(&[]));
+    assert_eq!(
+        findings(&fixture("uint32", "uint32")),
+        expect(&[(
+            "UNIT_TYPE",
+            "topsched.v1.GetQueueStatusResponse.standing_bp"
+        )])
+    );
+    assert_eq!(
+        findings(&fixture("uint64", "uint64")),
+        expect(&[("UNIT_TYPE", "topsched.v1.Other.standing_bp")])
+    );
+    // And the message says which width, and why.
+    let found = lint(
+        &compile(&[(
+            "topsched/v1/fixture.proto",
+            &api_file(&fixture("uint32", "uint32")),
+        )]),
+        PACKAGE,
+    );
+    assert_eq!(
+        found.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        vec![
+            "UNIT_TYPE topsched.v1.GetQueueStatusResponse.standing_bp: a field in basis points \
+             that are not capped (listed in WIDE_BASIS_POINTS) is uint64, not uint32"
+                .to_owned()
+        ]
+    );
+}
+
 // ---------------------------------------------------------------------
 // The names the rules use
 // ---------------------------------------------------------------------

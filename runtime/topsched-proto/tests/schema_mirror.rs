@@ -18,6 +18,13 @@ mod schema;
 use std::collections::{BTreeMap, BTreeSet};
 
 use prost_types::FileDescriptorSet;
+use topsched_cycle::topsched_admission::queue::CheckState;
+use topsched_cycle::topsched_placement::{ScoreBreakdown, ScoreTerm};
+use topsched_cycle::{DecisionKind, DecisionRecord, Notice, Signal};
+use topsched_model::allocation::{
+    Allocation, AllocationState, BandwidthReservation, IsolationClaim, PartitionClaim,
+    RankAssignment,
+};
 use topsched_model::constraints::{
     Constraints, DomainSelector, GpuSelector, IsolationLevel, PlacementBias, Preferences,
     SparePolicy,
@@ -25,9 +32,11 @@ use topsched_model::constraints::{
 use topsched_model::gpu::{GpuModel, GpuSlice, GpuSpec, MigProfile};
 use topsched_model::health::{ComponentRef, HealthRecord, HealthState, Placeability, RiskScore};
 use topsched_model::ids::{
-    DomainId, DurationMs, GpuId, LinkId, NicId, NodeId, PlaneId, RailId, SwitchId, Timestamp,
+    Attempt, DomainId, DurationMs, Epoch, GpuId, LinkId, NicId, NodeId, PlaneId, RailId, Revision,
+    SwitchId, Timestamp,
 };
 use topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
+use topsched_model::reservation::{BackfillWindow, DomainClaim, Reservation, ReservationState};
 use topsched_model::shape::{Collective, CommEntry, CommProfile, ParallelDim, ParallelismShape};
 use topsched_model::tenancy::{PriorityClass, Project, Queue, Quota, Tenant};
 use topsched_model::topology::{
@@ -43,7 +52,13 @@ use topsched_topology::spec::{
 
 use mirror::{record, Checker, Shape, NOT_MIRRORS};
 
-const FILES: [&str; 2] = ["topsched/v1/topology.proto", "topsched/v1/workload.proto"];
+/// The files that mirror the core. The two of services hold requests and
+/// responses, which mirror nothing.
+const FILES: [&str; 3] = [
+    "topsched/v1/state.proto",
+    "topsched/v1/topology.proto",
+    "topsched/v1/workload.proto",
+];
 
 // ---------------------------------------------------------------------
 // Every variant of every enum
@@ -118,6 +133,32 @@ fn unit_enums() -> Vec<(&'static str, Vec<Shape>)> {
         ),
         // `#[non_exhaustive]`: the core's own list stands in for a match.
         ("ReasonCode", records(&ReasonCode::ALL)),
+        (
+            "AllocationState",
+            records(&variants!(
+                AllocationState: Committed, FabricReady, Bound, Running, Releasing, Released,
+                RolledBack
+            )),
+        ),
+        (
+            "ReservationState",
+            records(&variants!(ReservationState: Active, Consumed, Expired, Cancelled)),
+        ),
+        (
+            "ScoreTerm",
+            records(&variants!(
+                ScoreTerm: Hops, OversubCrossings, Fragmentation, HealthRisk, RailMisalignment,
+                Spread, Perf
+            )),
+        ),
+        (
+            "DecisionKind",
+            records(&variants!(
+                DecisionKind: Placed, Pending, Rejected, Reserved, Backfilled, PreemptionPlanned,
+                PreemptionExecuted, RolledBack, Released, Resized, SpareSwapped, Withdrawn,
+                LifecycleAdvanced
+            )),
+        ),
     ]
 }
 
@@ -236,7 +277,33 @@ fn data_enums() -> Vec<(&'static str, Vec<Shape>)> {
             TopologySpec::Generated { .. } | TopologySpec::Explicit { .. } => {}
         }
     }
+    let isolations = vec![
+        IsolationClaim::IbPartition { pkey: 0x8001 },
+        IsolationClaim::TenantNetwork { vni: 5_001 },
+    ];
+    for isolation in &isolations {
+        match isolation {
+            IsolationClaim::IbPartition { .. } | IsolationClaim::TenantNetwork { .. } => {}
+        }
+    }
+    // A unit enum in the core; a oneof of empty messages on the wire.
+    let checks = variants!(CheckState: Pending, Ready, Rejected);
+    let notices = notices();
+    for notice in &notices {
+        match notice {
+            Notice::CheckpointRequested { .. }
+            | Notice::PreemptRequested { .. }
+            | Notice::ReleaseRequested { .. }
+            | Notice::RebindRequired { .. }
+            | Notice::ReservationCreated(_)
+            | Notice::Warning { .. } => {}
+        }
+    }
     vec![
+        ("IsolationClaim", records(&isolations)),
+        ("CheckState", records(&checks)),
+        ("Signal", records(&signals())),
+        ("Notice", records(&notices)),
         ("GpuModel", records(&gpu_models())),
         ("Endpoint", records(&endpoints)),
         ("ComponentRef", records(&components)),
@@ -246,6 +313,129 @@ fn data_enums() -> Vec<(&'static str, Vec<Shape>)> {
         ("GeneratorSpec", records(&generators)),
         ("TopologySpec", records(&specs)),
     ]
+}
+
+/// `Signal` is `#[non_exhaustive]`, so no match can prove this list whole;
+/// `the_list_of_signals_is_the_cores` reads the core's source instead.
+fn signals() -> Vec<Signal> {
+    let allocation = || "alloc-7".parse().unwrap();
+    let workload = || "train-llm".parse().unwrap();
+    vec![
+        Signal::FabricReady {
+            allocation: allocation(),
+        },
+        Signal::FabricFailed {
+            allocation: allocation(),
+            detail: "pkey table full".into(),
+        },
+        Signal::Bound {
+            allocation: allocation(),
+        },
+        Signal::BindFailed {
+            allocation: allocation(),
+            detail: "node gone".into(),
+        },
+        Signal::Started {
+            allocation: allocation(),
+        },
+        Signal::JobFinished {
+            workload: workload(),
+        },
+        Signal::ReleaseConfirmed {
+            allocation: allocation(),
+        },
+        Signal::CheckpointAck {
+            workload: workload(),
+        },
+        Signal::Withdraw {
+            workload: workload(),
+        },
+        Signal::AdmissionCheck {
+            workload: workload(),
+            check: "budget".into(),
+            state: CheckState::Ready,
+        },
+        Signal::SpareSwap {
+            allocation: allocation(),
+            failed_gpu: GpuId::new(7),
+        },
+        Signal::ScaleReplicas {
+            workload: workload(),
+            replicas: 4,
+        },
+    ]
+}
+
+fn reason() -> Reason {
+    Reason::new(ReasonCode::NoNvlinkDomainFits)
+        .at_level(TopologyLevel::NvlinkDomain)
+        .in_domain(DomainId::new(4))
+        .with_detail("72 asked, 64 free")
+}
+
+fn notices() -> Vec<Notice> {
+    vec![
+        Notice::CheckpointRequested {
+            workload: "train-llm".parse().unwrap(),
+            deadline: at(1_765_152_060_000),
+            reason: reason(),
+        },
+        Notice::PreemptRequested {
+            victim: "batch-9".parse().unwrap(),
+            allocation: "alloc-7".parse().unwrap(),
+            requester: "train-llm".parse().unwrap(),
+            deadline: at(1_765_152_060_000),
+        },
+        Notice::ReleaseRequested {
+            allocation: "alloc-7".parse().unwrap(),
+        },
+        Notice::RebindRequired {
+            allocation: "alloc-7".parse().unwrap(),
+            added: vec![GpuId::new(9)],
+            removed: vec![GpuId::new(7)],
+        },
+        Notice::ReservationCreated("resv-3".parse().unwrap()),
+        Notice::Warning {
+            code: "unknown-allocation".into(),
+            detail: "a signal named alloc-0, which is not there".into(),
+        },
+    ]
+}
+
+fn score() -> ScoreBreakdown {
+    let mut score = ScoreBreakdown::new();
+    score.add(ScoreTerm::Hops, 4, 10);
+    score.add(ScoreTerm::Fragmentation, 2, 5);
+    score
+}
+
+fn allocation() -> Allocation {
+    Allocation::new(
+        "alloc-7".parse().unwrap(),
+        "train-llm".parse().unwrap(),
+        Attempt::new(2),
+        Epoch::new(5),
+        vec![
+            RankAssignment {
+                rank: 0,
+                role: "worker".into(),
+                gpu: GpuId::new(7),
+                nic: Some(NicId::new(2)),
+            },
+            RankAssignment {
+                rank: 1,
+                role: "worker".into(),
+                gpu: GpuId::new(8),
+                nic: Some(NicId::new(3)),
+            },
+        ],
+        vec![PartitionClaim::new(DomainId::new(4), vec![GpuId::new(7), GpuId::new(8)]).unwrap()],
+        Some(IsolationClaim::IbPartition { pkey: 0x8001 }),
+        vec![BandwidthReservation::new(LinkId::new(4), 100_000).unwrap()],
+        vec![GpuId::new(9)],
+        AllocationState::Running,
+    )
+    .unwrap()
 }
 
 // ---------------------------------------------------------------------
@@ -474,14 +664,46 @@ fn structs() -> Vec<(&'static str, Shape)> {
                 can_preempt: true,
             }),
         ),
+        ("Reason", record(&reason())),
+        ("Allocation", record(&allocation())),
         (
-            "Reason",
+            "Reservation",
             record(
-                &Reason::new(ReasonCode::NoNvlinkDomainFits)
-                    .at_level(TopologyLevel::NvlinkDomain)
-                    .in_domain(DomainId::new(4))
-                    .with_detail("72 asked, 64 free"),
+                &Reservation::new(
+                    "resv-3".parse().unwrap(),
+                    "train-llm".parse().unwrap(),
+                    vec![DomainClaim::new(DomainId::new(4), 8).unwrap()],
+                    at(1_765_152_000_000),
+                    at(1_765_152_600_000),
+                    at(1_765_153_200_000),
+                    ReservationState::Active,
+                )
+                .unwrap(),
             ),
+        ),
+        (
+            "BackfillWindow",
+            record(&BackfillWindow {
+                domain: DomainId::new(4),
+                free_until: at(1_765_152_600_000),
+                gpus: 8,
+            }),
+        ),
+        ("ScoreBreakdown", record(&score())),
+        (
+            "DecisionRecord",
+            record(&DecisionRecord {
+                cycle: 41,
+                revision: Revision::new(1_207),
+                policy_fingerprint: 0x5eed,
+                workload: Some("train-llm".parse().unwrap()),
+                kind: DecisionKind::Placed,
+                admission: Some("admitted: within quota".into()),
+                scope: Some(DomainId::new(4)),
+                score: Some(score()),
+                top_reasons: vec![reason()],
+                notes: vec!["placed on the fast path".into()],
+            }),
         ),
         (
             "ReasonTrail",
@@ -534,7 +756,7 @@ fn the_schema_mirrors_the_core_field_by_field_and_variant_by_variant() {
 }
 
 #[test]
-fn every_field_and_value_of_the_two_files_mirrors_the_core_or_is_declared_not_to() {
+fn every_field_and_value_of_the_mirrored_files_mirrors_the_core_or_is_declared_not_to() {
     let fds = schema::api();
     let checker = run(&fds);
     let unaccounted = checker.unaccounted(&FILES);
@@ -598,7 +820,7 @@ fn every_field_and_value_of_the_two_files_mirrors_the_core_or_is_declared_not_to
         checker.core_types.len(),
         checker.core_fields.len(),
         checker.core_variants.len(),
-        FILES.join(" and "),
+        FILES.join(", "),
         NOT_MIRRORS.len(),
     );
     assert_eq!(
@@ -649,20 +871,103 @@ fn every_field_and_value_of_the_two_files_mirrors_the_core_or_is_declared_not_to
         "Queue",
         "PriorityClass",
         "Reason",
+        "RankAssignment",
+        "PartitionClaim",
+        "BandwidthReservation",
+        "Allocation",
+        "DomainClaim",
+        "Reservation",
+        "BackfillWindow",
+        "ScoreBreakdown",
+        "DecisionRecord",
+        "Signal::fabric-ready",
+        "Signal::fabric-failed",
+        "Signal::bound",
+        "Signal::bind-failed",
+        "Signal::started",
+        "Signal::job-finished",
+        "Signal::release-confirmed",
+        "Signal::checkpoint-ack",
+        "Signal::withdraw",
+        "Signal::admission-check",
+        "Signal::spare-swap",
+        "Signal::scale-replicas",
+        "Notice::checkpoint-requested",
+        "Notice::preempt-requested",
+        "Notice::release-requested",
+        "Notice::rebind-required",
+        "Notice::warning",
     ]
     .into_iter()
     .collect();
     let checked: BTreeSet<&str> = checker.core_types.iter().map(String::as_str).collect();
     assert_eq!(checked, expected_types);
-    // And every field of each: the core has 174 in these types.
-    assert_eq!(checker.core_fields.len(), 174, "{:#?}", checker.core_fields);
+    // And every field of each: the core has 247 in these types, 73 of
+    // them in the types state.proto mirrors.
+    assert_eq!(checker.core_fields.len(), 247, "{:#?}", checker.core_fields);
 }
 
 #[test]
-fn every_message_of_the_two_files_numbers_its_fields_from_one_without_gaps() {
+fn the_list_of_signals_is_the_cores() {
+    // `Signal` is `#[non_exhaustive]`: nothing here can match on it
+    // without a wildcard. The core's source says what its variants are.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../core/topsched-cycle/src/inputs.rs");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let body = text
+        .split_once("pub enum Signal {\n")
+        .expect("the core declares Signal in inputs.rs")
+        .1
+        .split_once("\n}\n")
+        .unwrap()
+        .0;
+    // A variant is declared at the enum's own indentation.
+    let declared: Vec<String> = body
+        .lines()
+        .filter(|line| line.starts_with("    ") && !line.starts_with("     "))
+        .map(str::trim)
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|line| {
+            let name: String = line
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            // `FabricReady` as serde names it: `fabric-ready`.
+            let mut kebab = String::new();
+            for c in name.chars() {
+                if c.is_ascii_uppercase() && !kebab.is_empty() {
+                    kebab.push('-');
+                }
+                kebab.push(c.to_ascii_lowercase());
+            }
+            kebab
+        })
+        .collect();
+    let listed: Vec<String> = signals().iter().map(|s| s.kind().to_owned()).collect();
+    assert_eq!(listed, declared);
+    assert_eq!(listed.len(), 12);
+    // And the schema's oneof has a member for each, in that order.
+    let fds = schema::api();
+    let signal = fds
+        .file
+        .iter()
+        .flat_map(|file| file.message_type.iter())
+        .find(|message| message.name() == "Signal")
+        .unwrap();
+    let members: Vec<(String, i32)> = signal
+        .field
+        .iter()
+        .map(|field| (field.name().replace('_', "-"), field.number()))
+        .collect();
+    let expected: Vec<(String, i32)> = declared.into_iter().zip(1..).collect();
+    assert_eq!(members, expected);
+}
+
+#[test]
+fn every_message_of_the_mirrored_files_numbers_its_fields_from_one_without_gaps() {
     // The mirror checks each field's number against the core's order; this
     // holds the messages that mirror nothing to the same discipline, and
-    // keeps every field of the two files in the one-byte tags 1 to 15.
+    // keeps every field of these files in the one-byte tags 1 to 15.
     let fds = schema::api();
     for file in fds.file.iter().filter(|file| FILES.contains(&file.name())) {
         fn walk(scope: &str, messages: &[prost_types::DescriptorProto]) {
@@ -871,8 +1176,12 @@ fn the_generator_defaults_in_the_comments_are_the_cores() {
 // The checker catches what it is there to catch, exactly
 // ---------------------------------------------------------------------
 
-const API_FILES: [&str; 3] = [
+/// Every file of the API, in the order the build compiles them.
+const API_FILES: [&str; 6] = [
+    "topsched/v1/admin.proto",
     "topsched/v1/common.proto",
+    "topsched/v1/scheduler.proto",
+    "topsched/v1/state.proto",
     "topsched/v1/topology.proto",
     "topsched/v1/workload.proto",
 ];
@@ -927,6 +1236,7 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
 }
 
+const STATE: &str = "topsched/v1/state.proto";
 const TOPOLOGY: &str = "topsched/v1/topology.proto";
 const WORKLOAD: &str = "topsched/v1/workload.proto";
 
@@ -1125,5 +1435,178 @@ fn the_quota_entry_keeps_model_then_guaranteed_then_limit() {
             "QuotaEntry.guaranteed is number 3, not 2",
             "QuotaEntry.limit is number 2, not 3"
         ])
+    );
+}
+
+// ---------------------------------------------------------------------
+// ... in state.proto too
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_renamed_member_must_be_the_one_the_rule_names() {
+    // `ib_pkey` is not what the naming rule gives `ib-partition`; a rule
+    // names it, and holds the schema to it.
+    let (findings, unaccounted) = report(STATE, "uint32 ib_pkey = 1;", "uint32 ib_partition = 1;");
+    assert_eq!(
+        findings,
+        strings(&["IsolationClaim: no member of the oneof mirrors IsolationClaim::ib-partition"])
+    );
+    assert_eq!(
+        unaccounted,
+        strings(&["IsolationClaim.ib_partition mirrors nothing"])
+    );
+    // The same for a field.
+    let (findings, unaccounted) = report(
+        STATE,
+        "optional uint32 scope_domain_id = 7;",
+        "optional uint32 scope_id = 7;",
+    );
+    assert_eq!(
+        findings,
+        strings(&[
+            "DecisionRecord.scope_id: no field of DecisionRecord mirrors it",
+            "DecisionRecord: no field mirrors DecisionRecord.scope",
+        ])
+    );
+    assert_eq!(
+        unaccounted,
+        strings(&["DecisionRecord.scope_id mirrors nothing"])
+    );
+}
+
+#[test]
+fn a_member_of_the_wrong_width_or_presence_is_reported() {
+    let (findings, _) = report(STATE, "uint32 tenant_vni = 2;", "uint64 tenant_vni = 2;");
+    assert_eq!(
+        findings,
+        strings(&["IsolationClaim.tenant_vni is uint64; the core's value is u32"])
+    );
+    // An `Option` in the core needs `optional` on the wire, in state.proto
+    // as anywhere.
+    let (findings, _) = report(
+        STATE,
+        "optional string admission = 6;",
+        "string admission = 6;",
+    );
+    assert_eq!(
+        findings,
+        strings(&[
+            "DecisionRecord.admission: DecisionRecord.admission is an Option, so it needs \
+             `optional`",
+        ])
+    );
+    let (findings, _) = report(STATE, "optional uint32 nic_id = 4;", "uint32 nic_id = 4;");
+    assert_eq!(
+        findings,
+        strings(&[
+            "RankAssignment.nic_id: RankAssignment.nic is an Option, so it needs `optional`"
+        ])
+    );
+}
+
+#[test]
+fn a_variant_message_is_held_to_its_variants_fields() {
+    // A field of a signal out of the core's order.
+    let (findings, _) = report(
+        STATE,
+        "    // The GPU that failed.\n    uint32 failed_gpu_id = 2;",
+        "    // The GPU that failed.\n    uint32 failed_gpu_id = 3;",
+    );
+    assert_eq!(
+        findings,
+        strings(&[
+            "Signal.SpareSwap.failed_gpu_id is number 3; Signal::spare-swap.failed_gpu is the \
+             core's field 2, so it is number 2",
+        ])
+    );
+    // A time of a notice that lost its width.
+    let (findings, _) = report(
+        STATE,
+        "    // When the victim is stopped.\n    uint64 deadline_ms = 4;",
+        "    // When the victim is stopped.\n    uint32 deadline_ms = 4;",
+    );
+    assert_eq!(
+        findings,
+        strings(&["Notice.PreemptRequested.deadline_ms is uint32; the core's value is u64"])
+    );
+    // Members of the two oneofs that changed places.
+    let (findings, _) = report(
+        STATE,
+        "    Warning warning = 6;",
+        "    Warning warning = 7;",
+    );
+    assert_eq!(
+        findings,
+        strings(&["Notice.warning is number 7; Notice::warning is the core's variant 6"])
+    );
+}
+
+#[test]
+fn the_wrapped_variant_has_its_one_field_and_no_other() {
+    let (findings, unaccounted) = report(
+        STATE,
+        "    // The reservation.\n    string reservation_id = 1;\n",
+        "    // The reservation.\n    string reservation_id = 1;\n    // More.\n    uint32 gpus = 2;\n",
+    );
+    assert_eq!(
+        findings,
+        strings(&[
+            "Notice.ReservationCreated mirrors Notice::reservation-created: it has the one field \
+             reservation_id",
+        ])
+    );
+    assert_eq!(
+        unaccounted,
+        strings(&[
+            "Notice.ReservationCreated.reservation_id mirrors nothing",
+            "Notice.ReservationCreated.gpus mirrors nothing",
+        ])
+    );
+}
+
+#[test]
+fn a_check_state_that_carried_data_would_be_reported() {
+    // The core's check state is a unit enum: each member of the oneof is
+    // an empty message.
+    let (findings, unaccounted) = report(
+        STATE,
+        "  message Rejected {}",
+        "  message Rejected {\n    // Why.\n    string detail = 1;\n  }",
+    );
+    assert_eq!(
+        findings,
+        strings(&[
+            "CheckState.rejected: CheckState::rejected carries nothing, so it is an empty message",
+        ])
+    );
+    assert_eq!(
+        unaccounted,
+        strings(&["CheckState.Rejected.detail mirrors nothing"])
+    );
+}
+
+#[test]
+fn a_score_entry_keeps_its_term_then_its_value() {
+    let (findings, _) = report(
+        STATE,
+        "  // The term's own value, before weighting.\n  uint64 value = 2;",
+        "  // The term's own value, before weighting.\n  uint32 value = 2;",
+    );
+    assert_eq!(
+        findings,
+        strings(&["ScoreTermValue.value is uint32; the core's value is u64"])
+    );
+    let (findings, unaccounted) = report(
+        STATE,
+        "  SCORE_TERM_PERF = 7;",
+        "  SCORE_TERM_PERFORMANCE = 7;",
+    );
+    assert_eq!(
+        findings,
+        strings(&["ScoreTerm has no value SCORE_TERM_PERF for ScoreTerm::perf"])
+    );
+    assert_eq!(
+        unaccounted,
+        strings(&["ScoreTerm.SCORE_TERM_PERFORMANCE mirrors nothing"])
     );
 }

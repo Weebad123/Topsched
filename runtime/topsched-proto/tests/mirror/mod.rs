@@ -18,8 +18,9 @@
 //!
 //! The naming rules are those of the schema: a proto field is named as the
 //! core's, or with `_id` or `_ms` added for an ID or a time, and a plural
-//! list of IDs, `gpus`, is `gpu_ids`. What does not follow them is listed in the rule tables below,
-//! and the checker reports a rule that nothing used.
+//! list of IDs, `gpus`, is `gpu_ids`. What does not follow them is listed
+//! in the rule tables below, and the checker reports a rule that nothing
+//! used.
 
 #![allow(dead_code)]
 
@@ -452,6 +453,22 @@ pub const TAGGED: &[(&str, &[&str])] = &[
     ("TopologySpec", &["Generated", "Explicit"]),
 ];
 
+/// Core fields mirrored by a proto field the naming rule does not give.
+pub const FIELD_RENAMES: &[(&str, &str, &str)] = &[("DecisionRecord", "scope", "scope_domain_id")];
+
+/// Variants of core enums with data mirrored by a oneof member the naming
+/// rule does not give: `(core enum, variant, member)`.
+pub const MEMBER_RENAMES: &[(&str, &str, &str)] = &[
+    ("IsolationClaim", "ib-partition", "ib_pkey"),
+    ("IsolationClaim", "tenant-network", "tenant_vni"),
+];
+
+/// Variants that hold one unnamed value and are mirrored by a message of
+/// one field, like every other variant of their enum:
+/// `(core enum, variant, the field)`.
+pub const WRAPPED_VARIANTS: &[(&str, &str, &str)] =
+    &[("Notice", "reservation-created", "reservation_id")];
+
 /// Proto messages and enums of the mirrored files that mirror no core
 /// type, and why. They are held to the schema's rules, not to the core.
 pub const NOT_MIRRORS: &[(&str, &str)] = &[
@@ -469,6 +486,10 @@ pub const NOT_MIRRORS: &[(&str, &str)] = &[
     (
         "WorkloadView",
         "the engine's view of a workload; converted in topsched-api",
+    ),
+    (
+        "NoticeEvent",
+        "the engine's numbering of a notice it sends; built in topsched-api",
     ),
 ];
 
@@ -748,6 +769,13 @@ impl<'a> Checker<'a> {
             ];
             if let Some(singular) = name.strip_suffix('s') {
                 candidates.push(format!("{singular}_ids"));
+            }
+            if let Some((_, _, renamed)) = FIELD_RENAMES
+                .iter()
+                .find(|(rule_ty, rule_field, _)| *rule_ty == ty && rule_field == name)
+            {
+                self.use_rule(format!("field {ty}.{name}"));
+                candidates = vec![(*renamed).to_owned()];
             }
             let found: Vec<&FieldDescriptorProto> = descriptor
                 .field
@@ -1081,6 +1109,13 @@ impl<'a> Checker<'a> {
                 candidates.push(format!("{base}_{only}"));
             }
         }
+        if let Some((_, _, renamed)) = MEMBER_RENAMES
+            .iter()
+            .find(|(rule_ty, rule_variant, _)| *rule_ty == ty && *rule_variant == variant)
+        {
+            self.use_rule(format!("member {ty}::{variant}"));
+            candidates = vec![(*renamed).to_owned()];
+        }
         let found: Vec<&&FieldDescriptorProto> = members
             .iter()
             .filter(|member| candidates.iter().any(|c| c == member.name()))
@@ -1128,7 +1163,47 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            Shape::NewtypeVariant { value, .. } => self.scalar_or_message(value, member, message),
+            Shape::NewtypeVariant { value, .. } => {
+                let wrapped = WRAPPED_VARIANTS
+                    .iter()
+                    .find(|(rule_ty, rule_variant, _)| *rule_ty == ty && *rule_variant == variant);
+                let Some((_, _, inner)) = wrapped else {
+                    self.scalar_or_message(value, member, message);
+                    return;
+                };
+                self.use_rule(format!("wrapped {ty}::{variant}"));
+                let nested_name = member.type_name().to_owned();
+                let nested = (member.r#type() == Type::Message)
+                    .then(|| self.messages.get(&nested_name).copied())
+                    .flatten();
+                let Some(nested) = nested else {
+                    self.find(format!(
+                        "{}.{} mirrors {ty}::{variant} as a message of one field, and is not \
+                         a message",
+                        short(message),
+                        member.name()
+                    ));
+                    return;
+                };
+                match nested.field.as_slice() {
+                    [field] if field.name() == *inner => {
+                        self.claim(&nested_name, field.name());
+                        self.number(&nested_name, field, 1, &format!("{ty}::{variant}"));
+                        if field.label() == Label::Repeated || field.proto3_optional() {
+                            self.find(format!(
+                                "{}.{inner} holds the one value of {ty}::{variant}: neither \
+                                 repeated nor `optional`",
+                                short(&nested_name)
+                            ));
+                        }
+                        self.scalar_or_message(value, field, &nested_name);
+                    }
+                    _ => self.find(format!(
+                        "{} mirrors {ty}::{variant}: it has the one field {inner}",
+                        short(&nested_name)
+                    )),
+                }
+            }
             Shape::StructVariant { fields, .. } => {
                 if let ([(_, only)], true) = (
                     fields.as_slice(),
@@ -1307,6 +1382,21 @@ impl<'a> Checker<'a> {
                 .map(|(ty, variant, _)| format!("value {ty}::{variant}")),
         );
         all.extend(ENUM_RENAMES.iter().map(|(ty, _)| format!("enum {ty}")));
+        all.extend(
+            FIELD_RENAMES
+                .iter()
+                .map(|(ty, field, _)| format!("field {ty}.{field}")),
+        );
+        all.extend(
+            MEMBER_RENAMES
+                .iter()
+                .map(|(ty, variant, _)| format!("member {ty}::{variant}")),
+        );
+        all.extend(
+            WRAPPED_VARIANTS
+                .iter()
+                .map(|(ty, variant, _)| format!("wrapped {ty}::{variant}")),
+        );
         all.extend(TAGGED.iter().map(|(ty, _)| format!("tagged {ty}")));
         all.push("quota Queue.quota".to_owned());
         all.into_iter()

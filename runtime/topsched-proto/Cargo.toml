@@ -38,3 +38,12 @@ tonic-prost-build = { version = "0.14", default-features = false, features = ["t
 # included.
 serde = "1"
 topsched-topology = { path = "../../core/topsched-topology" }
+# ... and the cycle's: decisions, signals and notices, and with them the
+# placement's scores and the admission's check states.
+topsched-cycle = { path = "../../core/topsched-cycle" }
+# The end-to-end test serves the generated services to the generated
+# clients.
+tokio = { version = "1", features = ["rt", "macros", "net", "sync"] }
+# ... on a socket too, where the crate is built with its transport: the
+# router is what puts two services on one server.
+tonic = { version = "0.14", default-features = false, features = ["codegen", "router"] }

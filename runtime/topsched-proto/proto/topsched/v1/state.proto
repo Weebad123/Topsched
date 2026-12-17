@@ -1,0 +1,498 @@
+// Runtime state: allocations and reservations, why decisions came out as
+// they did, the signals the scheduler takes in and the notices it sends.
+//
+// Mirrors `topsched-model`'s `allocation` and `reservation` modules,
+// `topsched-placement`'s score, `topsched-admission`'s check state and
+// `topsched-cycle`'s decisions, signals and notices, field by field and in
+// the order the core declares them. A core field that holds an ID is named
+// with `_id` here, one that holds a time with `_ms`.
+syntax = "proto3";
+
+package topsched.v1;
+
+import "topsched/v1/common.proto";
+
+// ---------------------------------------------------------------------
+// Allocations
+// ---------------------------------------------------------------------
+
+// Where an allocation is in its life: Committed, FabricReady, Bound,
+// Running, Releasing, Released; or RolledBack, from any of the first
+// three.
+enum AllocationState {
+  // Not set. Refused when received.
+  ALLOCATION_STATE_UNSPECIFIED = 0;
+  // The decision is recorded; nothing is programmed yet.
+  ALLOCATION_STATE_COMMITTED = 1;
+  // Partitions, isolation and bandwidth are programmed in the fabric.
+  ALLOCATION_STATE_FABRIC_READY = 2;
+  // The workload's processes are bound to their GPUs.
+  ALLOCATION_STATE_BOUND = 3;
+  // The workload is running.
+  ALLOCATION_STATE_RUNNING = 4;
+  // The workload has stopped and its resources are being torn down.
+  ALLOCATION_STATE_RELEASING = 5;
+  // Everything is torn down. Final.
+  ALLOCATION_STATE_RELEASED = 6;
+  // The allocation was abandoned before the workload ran. Final.
+  ALLOCATION_STATE_ROLLED_BACK = 7;
+}
+
+// Where one rank of a workload runs.
+message RankAssignment {
+  // The rank's index within the workload, from zero.
+  uint32 rank = 1;
+  // The name of the role set the rank belongs to.
+  string role = 2;
+  // The GPU the rank runs on.
+  uint32 gpu_id = 3;
+  // The NIC the rank sends through, if it uses the network.
+  optional uint32 nic_id = 4;
+}
+
+// GPUs to be joined into one NVLink partition.
+message PartitionClaim {
+  // The NVLink domain the partition is carved from.
+  uint32 nvlink_domain_id = 1;
+  // The partition's GPUs: sorted, each once, at least one.
+  repeated uint32 gpu_ids = 2;
+}
+
+// The network isolation an allocation holds.
+message IsolationClaim {
+  // Which kind.
+  oneof kind {
+    // An InfiniBand partition, by its partition key, from 0 to 65535.
+    uint32 ib_pkey = 1;
+    // An overlay network for one tenant, by its virtual network
+    // identifier.
+    uint32 tenant_vni = 2;
+  }
+}
+
+// Bandwidth held on one link.
+message BandwidthReservation {
+  // The link the bandwidth is held on.
+  uint32 link_id = 1;
+  // Bandwidth held, in megabits a second. Never zero.
+  uint64 mbps = 2;
+}
+
+// The hardware given to one workload by one scheduling attempt.
+message Allocation {
+  // The allocation's ID.
+  string id = 1;
+  // The workload the hardware was given to.
+  string workload_id = 2;
+  // The scheduling attempt that made the allocation.
+  uint32 attempt = 3;
+  // The scheduler epoch in which the allocation was made.
+  uint64 epoch = 4;
+  // The rank assignments, in rank order: rank i is entry i. At least one.
+  repeated RankAssignment ranks = 5;
+  // The NVLink partitions to program, sorted by domain and then by GPUs.
+  repeated PartitionClaim partitions = 6;
+  // The network isolation held, if any.
+  IsolationClaim isolation = 7;
+  // The bandwidth held, sorted by link, one entry per link.
+  repeated BandwidthReservation bandwidth = 8;
+  // The GPUs held as hot spares: sorted, each once, and none of them a
+  // rank's GPU.
+  repeated uint32 spares = 9;
+  // The allocation's state. Never unspecified.
+  AllocationState state = 10;
+}
+
+// ---------------------------------------------------------------------
+// Reservations
+// ---------------------------------------------------------------------
+
+// Where a reservation is in its life.
+enum ReservationState {
+  // Not set. Refused when received.
+  RESERVATION_STATE_UNSPECIFIED = 0;
+  // The capacity is being held.
+  RESERVATION_STATE_ACTIVE = 1;
+  // The workload started on the reserved capacity. Final.
+  RESERVATION_STATE_CONSUMED = 2;
+  // The reservation ran out before the workload started. Final.
+  RESERVATION_STATE_EXPIRED = 3;
+  // The reservation was withdrawn. Final.
+  RESERVATION_STATE_CANCELLED = 4;
+}
+
+// GPUs held in one domain.
+message DomainClaim {
+  // The domain the GPUs are held in.
+  uint32 domain_id = 1;
+  // How many GPUs are held. Never zero.
+  uint32 gpus = 2;
+}
+
+// Capacity held for one workload until a deadline.
+message Reservation {
+  // The reservation's ID.
+  string id = 1;
+  // The workload the capacity is held for.
+  string workload_id = 2;
+  // The capacity held: sorted by domain, one claim per domain, at least
+  // one.
+  repeated DomainClaim claims = 3;
+  // When the reservation was made.
+  uint64 created_at_ms = 4;
+  // When the workload is expected to start. Not before `created_at_ms`.
+  uint64 expected_start_ms = 5;
+  // When the reservation lapses if the workload has not started. After
+  // `expected_start_ms`.
+  uint64 expires_at_ms = 6;
+  // The reservation's state. Never unspecified.
+  ReservationState state = 7;
+}
+
+// Capacity in a domain that is free until a known time.
+message BackfillWindow {
+  // The domain with free capacity.
+  uint32 domain_id = 1;
+  // When the capacity must be handed back.
+  uint64 free_until_ms = 2;
+  // How many GPUs are free.
+  uint32 gpus = 3;
+}
+
+// ---------------------------------------------------------------------
+// Decisions
+// ---------------------------------------------------------------------
+
+// One term of a placement's score. Every term is a cost: lower is better.
+enum ScoreTerm {
+  // Not set. Refused when received.
+  SCORE_TERM_UNSPECIFIED = 0;
+  // How many switches the job's traffic passes through.
+  SCORE_TERM_HOPS = 1;
+  // How many communication groups leave their leaf domain.
+  SCORE_TERM_OVERSUB_CROSSINGS = 2;
+  // How much free capacity the placement breaks up.
+  SCORE_TERM_FRAGMENTATION = 3;
+  // How risky the chosen hardware is.
+  SCORE_TERM_HEALTH_RISK = 4;
+  // How far data-parallel peers are from sharing NIC rails.
+  SCORE_TERM_RAIL_MISALIGNMENT = 5;
+  // How close an inference replica sits to its siblings.
+  SCORE_TERM_SPREAD = 6;
+  // The estimated communication time of a step.
+  SCORE_TERM_PERF = 7;
+}
+
+// The value of one term of a score.
+message ScoreTermValue {
+  // The term. Never unspecified.
+  ScoreTerm term = 1;
+  // The term's own value, before weighting.
+  uint64 value = 2;
+}
+
+// A placement's score, term by term. Lower is better.
+message ScoreBreakdown {
+  // The value of each term that was computed, sorted by term, each term
+  // once. A term whose weight is zero is not computed and has no entry.
+  repeated ScoreTermValue terms = 1;
+  // The sum over the terms of weight × value, stopping at the largest
+  // uint64.
+  uint64 total = 2;
+}
+
+// What kind of decision a cycle made.
+enum DecisionKind {
+  // Not set. Refused when received.
+  DECISION_KIND_UNSPECIFIED = 0;
+  // A workload was placed.
+  DECISION_KIND_PLACED = 1;
+  // A workload stays waiting.
+  DECISION_KIND_PENDING = 2;
+  // A workload was refused for good.
+  DECISION_KIND_REJECTED = 3;
+  // Capacity was reserved for a workload.
+  DECISION_KIND_RESERVED = 4;
+  // A workload was placed on capacity reserved for another.
+  DECISION_KIND_BACKFILLED = 5;
+  // A preemption was planned and its victims told to stop.
+  DECISION_KIND_PREEMPTION_PLANNED = 6;
+  // The victims of a preemption were stopped.
+  DECISION_KIND_PREEMPTION_EXECUTED = 7;
+  // An allocation was rolled back before its workload ran.
+  DECISION_KIND_ROLLED_BACK = 8;
+  // An allocation was released.
+  DECISION_KIND_RELEASED = 9;
+  // A running workload was resized.
+  DECISION_KIND_RESIZED = 10;
+  // A hot spare took over from a failed GPU.
+  DECISION_KIND_SPARE_SWAPPED = 11;
+  // A workload was withdrawn.
+  DECISION_KIND_WITHDRAWN = 12;
+  // An allocation moved on in its lifecycle.
+  DECISION_KIND_LIFECYCLE_ADVANCED = 13;
+}
+
+// One decision of a cycle, explained.
+message DecisionRecord {
+  // The number of the cycle that made the decision.
+  uint64 cycle = 1;
+  // The store revision of the cluster the cycle read.
+  uint64 revision = 2;
+  // The fingerprint of the policy the cycle ran under.
+  uint64 policy_fingerprint = 3;
+  // The workload the decision is about, if it is about one.
+  optional string workload_id = 4;
+  // What kind of decision it is. Never unspecified.
+  DecisionKind kind = 5;
+  // What admission said about the workload, in a few words, if it was
+  // asked.
+  optional string admission = 6;
+  // The domain the workload was placed in, if it was placed: the
+  // narrowest that holds all its ranks.
+  optional uint32 scope_domain_id = 7;
+  // The score of the placement, if the workload was placed.
+  ScoreBreakdown score = 8;
+  // The obstacles met, the most frequent first, at most five. Never empty
+  // for a pending, rejected or reserved decision.
+  repeated Reason top_reasons = 9;
+  // Anything else worth knowing, in sentences.
+  repeated string notes = 10;
+}
+
+// ---------------------------------------------------------------------
+// Signals: what happened outside the scheduler
+// ---------------------------------------------------------------------
+
+// Where an external admission check of a workload stands.
+message CheckState {
+  // The check has not answered yet.
+  message Pending {}
+
+  // The check passed.
+  message Ready {}
+
+  // The check refused the workload.
+  message Rejected {}
+
+  // Where it stands.
+  oneof kind {
+    // The check has not answered yet.
+    Pending pending = 1;
+    // The check passed.
+    Ready ready = 2;
+    // The check refused the workload.
+    Rejected rejected = 3;
+  }
+}
+
+// Something that happened outside the scheduler since its last cycle. A
+// signal about something that has already happened, or that the scheduler
+// does not know, is late or repeated: it is answered with a warning.
+message Signal {
+  // The fabric of a Committed allocation is programmed.
+  message FabricReady {
+    // The allocation.
+    string allocation_id = 1;
+  }
+
+  // The fabric of an allocation could not be programmed.
+  message FabricFailed {
+    // The allocation.
+    string allocation_id = 1;
+    // What went wrong, for the workload's reason trail.
+    string detail = 2;
+  }
+
+  // The processes of an allocation are bound to their GPUs.
+  message Bound {
+    // The allocation.
+    string allocation_id = 1;
+  }
+
+  // The processes of an allocation could not be bound.
+  message BindFailed {
+    // The allocation.
+    string allocation_id = 1;
+    // What went wrong, for the workload's reason trail.
+    string detail = 2;
+  }
+
+  // The workload of an allocation is running.
+  message Started {
+    // The allocation.
+    string allocation_id = 1;
+  }
+
+  // A workload ran to its end.
+  message JobFinished {
+    // The workload.
+    string workload_id = 1;
+  }
+
+  // The resources of a Releasing allocation are torn down.
+  message ReleaseConfirmed {
+    // The allocation.
+    string allocation_id = 1;
+  }
+
+  // A workload that was asked to checkpoint has done so.
+  message CheckpointAck {
+    // The workload.
+    string workload_id = 1;
+  }
+
+  // A workload was withdrawn by its owner.
+  message Withdraw {
+    // The workload.
+    string workload_id = 1;
+  }
+
+  // An external admission check of a workload answered.
+  message AdmissionCheck {
+    // The workload.
+    string workload_id = 1;
+    // The check's name.
+    string check = 2;
+    // Its answer. Required.
+    CheckState state = 3;
+  }
+
+  // A GPU of an allocation failed and a hot spare should take over.
+  message SpareSwap {
+    // The allocation.
+    string allocation_id = 1;
+    // The GPU that failed.
+    uint32 failed_gpu_id = 2;
+  }
+
+  // A running workload should run with another number of replicas.
+  message ScaleReplicas {
+    // The workload.
+    string workload_id = 1;
+    // The replicas it should have.
+    uint32 replicas = 2;
+  }
+
+  // What happened.
+  oneof kind {
+    // The fabric of an allocation is programmed.
+    FabricReady fabric_ready = 1;
+    // The fabric of an allocation could not be programmed.
+    FabricFailed fabric_failed = 2;
+    // The processes of an allocation are bound.
+    Bound bound = 3;
+    // The processes of an allocation could not be bound.
+    BindFailed bind_failed = 4;
+    // The workload of an allocation is running.
+    Started started = 5;
+    // A workload ran to its end.
+    JobFinished job_finished = 6;
+    // The resources of an allocation are torn down.
+    ReleaseConfirmed release_confirmed = 7;
+    // A workload has checkpointed.
+    CheckpointAck checkpoint_ack = 8;
+    // A workload was withdrawn.
+    Withdraw withdraw = 9;
+    // An admission check answered.
+    AdmissionCheck admission_check = 10;
+    // A hot spare should take over from a failed GPU.
+    SpareSwap spare_swap = 11;
+    // A workload should run with another number of replicas.
+    ScaleReplicas scale_replicas = 12;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Notices: what the scheduler asks of the world outside, or tells it
+// ---------------------------------------------------------------------
+
+// Something the world outside the scheduler is asked to do, or told.
+message Notice {
+  // A workload should checkpoint, and acknowledge it, by a deadline.
+  message CheckpointRequested {
+    // The workload.
+    string workload_id = 1;
+    // When it is stopped whether it has acknowledged or not.
+    uint64 deadline_ms = 2;
+    // Why it is asked. Required.
+    Reason reason = 3;
+  }
+
+  // A workload is being preempted for another.
+  message PreemptRequested {
+    // The workload that is stopped.
+    string victim_id = 1;
+    // The allocation it gives up.
+    string allocation_id = 2;
+    // The workload the room is made for.
+    string requester_id = 3;
+    // When the victim is stopped.
+    uint64 deadline_ms = 4;
+  }
+
+  // The resources of an allocation should be torn down.
+  message ReleaseRequested {
+    // The allocation.
+    string allocation_id = 1;
+  }
+
+  // The processes of an allocation must be bound afresh: its GPUs
+  // changed.
+  message RebindRequired {
+    // The allocation.
+    string allocation_id = 1;
+    // The GPUs it gained.
+    repeated uint32 added = 2;
+    // The GPUs it lost.
+    repeated uint32 removed = 3;
+  }
+
+  // A reservation was made.
+  message ReservationCreated {
+    // The reservation.
+    string reservation_id = 1;
+  }
+
+  // Something was off and the cycle went on: a signal about something
+  // unknown, a deadline that passed.
+  message Warning {
+    // A short, stable name for the kind of warning.
+    string code = 1;
+    // What happened.
+    string detail = 2;
+  }
+
+  // What is asked or told.
+  oneof kind {
+    // A workload should checkpoint.
+    CheckpointRequested checkpoint_requested = 1;
+    // A workload is being preempted.
+    PreemptRequested preempt_requested = 2;
+    // An allocation should be torn down.
+    ReleaseRequested release_requested = 3;
+    // An allocation must be bound afresh.
+    RebindRequired rebind_required = 4;
+    // A reservation was made.
+    ReservationCreated reservation_created = 5;
+    // Something was off.
+    Warning warning = 6;
+  }
+}
+
+// A notice with what tells it apart from every other: the cycle that
+// decided it, the unit of that cycle, and its place among the unit's
+// notices. Notices are sent at least once; one that comes again carries
+// the same three numbers, so a receiver that keeps them can ignore
+// repeats. Events order as they were decided: by cycle, then unit, then
+// place.
+message NoticeEvent {
+  // The number of the cycle that decided the notice.
+  uint64 cycle = 1;
+  // The number of the commit unit within its cycle, from zero.
+  uint32 seq = 2;
+  // The notice's place among the notices of its unit, from zero.
+  uint32 index = 3;
+  // The notice. Required.
+  Notice notice = 4;
+}

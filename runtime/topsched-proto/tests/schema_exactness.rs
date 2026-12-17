@@ -17,11 +17,18 @@ use std::path::Path;
 use prost_types::FileDescriptorSet;
 use schema::{api, check_lock, compile, lint, lock_lines, LockReport, PACKAGE};
 
-const FILES: [&str; 3] = [
+/// Every file of the API, in the order the build compiles them.
+const FILES: [&str; 6] = [
+    "topsched/v1/admin.proto",
     "topsched/v1/common.proto",
+    "topsched/v1/scheduler.proto",
+    "topsched/v1/state.proto",
     "topsched/v1/topology.proto",
     "topsched/v1/workload.proto",
 ];
+const ADMIN: &str = "topsched/v1/admin.proto";
+const SCHEDULER: &str = "topsched/v1/scheduler.proto";
+const STATE: &str = "topsched/v1/state.proto";
 const TOPOLOGY: &str = "topsched/v1/topology.proto";
 const WORKLOAD: &str = "topsched/v1/workload.proto";
 
@@ -135,19 +142,39 @@ fn the_lock_records_every_element_of_the_api_once_and_nothing_else() {
             .count()
     };
     let mut summary = Vec::new();
-    for file in &FILES[1..] {
+    for file in FILES {
         let messages = count("message", file);
         let fields = count("field", file);
         let enums = count("enum", file);
         let values = count("value", file);
+        let rpcs = body
+            .iter()
+            .filter(|line| line.starts_with("rpc\t"))
+            .filter(|line| {
+                let service = line.split('\t').nth(1).unwrap().rsplit_once('.').unwrap().0;
+                body.contains(&format!("service\t{service}\t{file}").as_str())
+            })
+            .count();
         summary.push(format!(
-            "{file}: {messages} messages, {fields} fields, {enums} enums, {values} values"
+            "{file}: {messages} messages, {fields} fields, {enums} enums, {values} values, \
+             {rpcs} RPCs"
         ));
-        assert!(
-            messages > 0 && fields > 0 && enums > 0 && values > 0,
-            "{file}"
-        );
+        assert!(messages > 0, "{file}");
+        // The files of services hold services; the others hold types.
+        let serves = [ADMIN, SCHEDULER].contains(&file);
+        assert_eq!(rpcs > 0, serves, "{file}");
+        assert_eq!(enums > 0 && values > 0, !serves, "{file}");
     }
+    // Every file is in the lock, once.
+    for file in FILES {
+        assert!(body.contains(&format!("file\t{file}").as_str()), "{file}");
+    }
+    assert_eq!(
+        body.iter()
+            .filter(|line| line.starts_with("file\t"))
+            .count(),
+        FILES.len()
+    );
     println!("schema.lock: {} lines; {}", body.len(), summary.join("; "));
 }
 
@@ -378,23 +405,197 @@ fn adding_to_the_real_schema_is_new_lines_only() {
 #[test]
 fn deleting_or_moving_a_real_message_is_refused_once() {
     // Its fields go with it, and are not reported one by one.
-    let tenant = "// An organization that owns projects and queues.\nmessage Tenant {\n  // The tenant's ID.\n  string id = 1;\n  // A name for people.\n  string display_name = 2;\n}\n";
+    let window = "// Capacity in a domain that is free until a known time.\nmessage BackfillWindow {\n  // The domain with free capacity.\n  uint32 domain_id = 1;\n  // When the capacity must be handed back.\n  uint64 free_until_ms = 2;\n  // How many GPUs are free.\n  uint32 gpus = 3;\n}\n";
     assert_eq!(
-        lock_of(&[(WORKLOAD, tenant, "")]),
+        lock_of(&[(STATE, window, "")]),
         LockReport {
-            violations: strings(&["message topsched.v1.Tenant was deleted or renamed"]),
+            violations: strings(&["message topsched.v1.BackfillWindow was deleted or renamed"]),
             new_lines: Vec::new(),
         }
     );
     // To another file: the FILE rules call that breaking.
+    let health =
+        "// ---------------------------------------------------------------------\n// Health\n";
     assert_eq!(
-        lock_of(&[(WORKLOAD, tenant, ""), (TOPOLOGY, "// ---------------------------------------------------------------------\n// Health\n", &format!("{tenant}\n// ---------------------------------------------------------------------\n// Health\n"))]),
+        lock_of(&[
+            (STATE, window, ""),
+            (TOPOLOGY, health, &format!("{window}\n{health}")),
+        ]),
         LockReport {
             violations: strings(&[
-                "message topsched.v1.Tenant moved from topsched/v1/workload.proto to \
+                "message topsched.v1.BackfillWindow moved from topsched/v1/state.proto to \
                  topsched/v1/topology.proto",
             ]),
             new_lines: Vec::new(),
         }
+    );
+}
+
+// ---------------------------------------------------------------------
+// The services, in the real files
+// ---------------------------------------------------------------------
+
+const WATCH_NOTICES: &str =
+    "rpc WatchNotices(WatchNoticesRequest) returns (stream WatchNoticesResponse);";
+const TRIGGER_CYCLE: &str = "rpc TriggerCycle(TriggerCycleRequest) returns (TriggerCycleResponse);";
+
+#[test]
+fn changing_how_a_real_rpc_streams_is_refused() {
+    // A stream that becomes one answer.
+    assert_eq!(
+        lock_of(&[(
+            SCHEDULER,
+            WATCH_NOTICES,
+            "rpc WatchNotices(WatchNoticesRequest) returns (WatchNoticesResponse);",
+        )]),
+        LockReport {
+            violations: strings(&[
+                "RPC topsched.v1.SchedulerService.WatchNotices changed from \
+                 .topsched.v1.WatchNoticesRequest .topsched.v1.WatchNoticesResponse \
+                 server-streaming to .topsched.v1.WatchNoticesRequest \
+                 .topsched.v1.WatchNoticesResponse unary",
+            ]),
+            new_lines: Vec::new(),
+        }
+    );
+    // One answer that becomes a stream, and a request that becomes one.
+    assert_eq!(
+        lock_of(&[(
+            ADMIN,
+            TRIGGER_CYCLE,
+            "rpc TriggerCycle(stream TriggerCycleRequest) returns (stream TriggerCycleResponse);",
+        )]),
+        LockReport {
+            violations: strings(&["RPC topsched.v1.AdminService.TriggerCycle changed from \
+                 .topsched.v1.TriggerCycleRequest .topsched.v1.TriggerCycleResponse unary to \
+                 .topsched.v1.TriggerCycleRequest .topsched.v1.TriggerCycleResponse \
+                 bidi-streaming",]),
+            new_lines: Vec::new(),
+        }
+    );
+    // The linter has no quarrel with either: only the lock knows what was
+    // published.
+    assert_eq!(
+        lint_of(&[(
+            SCHEDULER,
+            WATCH_NOTICES,
+            "rpc WatchNotices(WatchNoticesRequest) returns (WatchNoticesResponse);",
+        )]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn removing_or_renaming_a_real_rpc_is_refused_once() {
+    let rpc = "  // Asks for a cycle as soon as the scheduler's minimum gap allows.\n  rpc TriggerCycle(TriggerCycleRequest) returns (TriggerCycleResponse);\n";
+    // Its messages stay: only the RPC is gone.
+    assert_eq!(
+        lock_of(&[(ADMIN, rpc, "")]),
+        LockReport {
+            violations: strings(&[
+                "RPC topsched.v1.AdminService.TriggerCycle was deleted or renamed"
+            ]),
+            new_lines: Vec::new(),
+        }
+    );
+    // Renamed: the old one is gone and the new one is new.
+    assert_eq!(
+        lock_of(&[(
+            ADMIN,
+            TRIGGER_CYCLE,
+            "rpc RunCycle(TriggerCycleRequest) returns (TriggerCycleResponse);",
+        )]),
+        LockReport {
+            violations: strings(&[
+                "RPC topsched.v1.AdminService.TriggerCycle was deleted or renamed"
+            ]),
+            new_lines: strings(&[
+                "rpc\t.topsched.v1.AdminService.RunCycle\t.topsched.v1.TriggerCycleRequest\t\
+                 .topsched.v1.TriggerCycleResponse\tunary"
+            ]),
+        }
+    );
+    // And the linter wants the renamed RPC's messages named after it.
+    assert_eq!(
+        lint_of(&[(
+            ADMIN,
+            TRIGGER_CYCLE,
+            "rpc RunCycle(TriggerCycleRequest) returns (TriggerCycleResponse);",
+        )]),
+        strings(&[
+            "RPC_REQUEST_STANDARD_NAME topsched.v1.AdminService.RunCycle: takes \
+             topsched.v1.TriggerCycleRequest, not topsched.v1.RunCycleRequest",
+            "RPC_RESPONSE_STANDARD_NAME topsched.v1.AdminService.RunCycle: returns \
+             topsched.v1.TriggerCycleResponse, not topsched.v1.RunCycleResponse",
+        ])
+    );
+}
+
+#[test]
+fn a_real_rpc_that_answers_with_a_shared_type_is_reported_and_refused() {
+    // The shortcut the conventions rule out: a stream of the type itself.
+    let edit = [(
+        SCHEDULER,
+        WATCH_NOTICES,
+        "rpc WatchNotices(WatchNoticesRequest) returns (stream NoticeEvent);",
+    )];
+    assert_eq!(
+        lint_of(&edit),
+        strings(&[
+            "RPC_RESPONSE_STANDARD_NAME topsched.v1.SchedulerService.WatchNotices: returns \
+             topsched.v1.NoticeEvent, not topsched.v1.WatchNoticesResponse",
+        ])
+    );
+    assert_eq!(
+        lock_of(&edit),
+        LockReport {
+            violations: strings(&[
+                "RPC topsched.v1.SchedulerService.WatchNotices changed from \
+                 .topsched.v1.WatchNoticesRequest .topsched.v1.WatchNoticesResponse \
+                 server-streaming to .topsched.v1.WatchNoticesRequest .topsched.v1.NoticeEvent \
+                 server-streaming",
+            ]),
+            new_lines: Vec::new(),
+        }
+    );
+}
+
+#[test]
+fn removing_or_moving_a_real_service_is_refused() {
+    let start = source(ADMIN)
+        .find("// The scheduler, as operators")
+        .unwrap();
+    let service = source(ADMIN)[start..].to_owned();
+    let report = lock_of(&[(ADMIN, &service, "")]);
+    // The service, then each of its RPCs: an RPC has no home without it.
+    assert_eq!(
+        report.violations[0],
+        "service topsched.v1.AdminService was deleted or renamed"
+    );
+    assert_eq!(report.violations.len(), 13, "{:#?}", report.violations);
+    assert!(report.violations[1..]
+        .iter()
+        .all(|line| line.starts_with("RPC topsched.v1.AdminService.")
+            && line.ends_with(" was deleted or renamed")));
+    assert_eq!(report.new_lines, Vec::<String>::new());
+}
+
+#[test]
+fn an_import_a_real_file_stops_using_is_reported() {
+    // state.proto uses common.proto for `Reason` alone, in two places.
+    let edit = [
+        (
+            STATE,
+            "  repeated Reason top_reasons = 9;",
+            "  repeated string top_reasons = 9;",
+        ),
+        (STATE, "    Reason reason = 3;", "    string reason = 3;"),
+    ];
+    assert_eq!(
+        lint_of(&edit),
+        strings(&[
+            "IMPORT_USED topsched/v1/state.proto: imports topsched/v1/common.proto and uses \
+             nothing it declares",
+        ])
     );
 }

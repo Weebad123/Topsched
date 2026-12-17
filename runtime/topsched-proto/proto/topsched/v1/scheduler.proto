@@ -1,3 +1,253 @@
+// The scheduler's API for users: submit workloads, follow them, ask why,
+// and watch what the scheduler decides.
+//
+// Every RPC has a request and a response message of its own, named after
+// it. A failed call carries an `ErrorDetail` in the details of its status.
 syntax = "proto3";
 
 package topsched.v1;
+
+import "topsched/v1/common.proto";
+import "topsched/v1/state.proto";
+import "topsched/v1/topology.proto";
+import "topsched/v1/workload.proto";
+
+// The request of `SubmitWorkload`.
+message SubmitWorkloadRequest {
+  // The workload to run. Required. Its queue, tenant, project and priority
+  // class must exist, and no workload of its ID may.
+  Workload workload = 1;
+}
+
+// The response of `SubmitWorkload`.
+message SubmitWorkloadResponse {
+  // The ID of the workload, as submitted.
+  string workload_id = 1;
+  // The store revision at which the workload was taken in.
+  uint64 revision = 2;
+}
+
+// The request of `WithdrawWorkload`.
+message WithdrawWorkloadRequest {
+  // The workload to withdraw.
+  string workload_id = 1;
+}
+
+// The response of `WithdrawWorkload`. Empty: the withdrawal is taken up by
+// the scheduler's next cycle.
+message WithdrawWorkloadResponse {}
+
+// The request of `GetWorkload`.
+message GetWorkloadRequest {
+  // The workload to return.
+  string workload_id = 1;
+}
+
+// The response of `GetWorkload`.
+message GetWorkloadResponse {
+  // The workload and where it stands.
+  WorkloadView view = 1;
+}
+
+// The request of `ListWorkloads`.
+message ListWorkloadsRequest {
+  // Which page to return.
+  PageRequest page = 1;
+  // If set, only workloads of this queue.
+  optional string queue_id = 2;
+  // If set, only workloads of this tenant.
+  optional string tenant_id = 3;
+  // If not empty, only workloads in one of these phases. Never
+  // unspecified, and each phase once.
+  repeated WorkloadPhase phases = 4;
+}
+
+// The response of `ListWorkloads`.
+message ListWorkloadsResponse {
+  // The workloads of the page, by ID.
+  repeated WorkloadView workloads = 1;
+  // Where the page stands.
+  PageInfo page = 2;
+}
+
+// The request of `ResizeWorkload`.
+message ResizeWorkloadRequest {
+  // The workload to resize. It must be running and elastic.
+  string workload_id = 1;
+  // The replicas it should have: within the bounds of its lifecycle
+  // policy.
+  uint32 replicas = 2;
+}
+
+// The response of `ResizeWorkload`.
+message ResizeWorkloadResponse {
+  // The store revision the request was accepted against. The resize
+  // itself is decided by the scheduler's next cycle.
+  uint64 revision = 1;
+}
+
+// The request of `PreviewPlacement`.
+message PreviewPlacementRequest {
+  // The workload to place, as it would be submitted. Required. Nothing is
+  // stored and nothing is held for it.
+  Workload workload = 1;
+}
+
+// The response of `PreviewPlacement`: where the workload would run if it
+// were submitted now and placed at once.
+message PreviewPlacementResponse {
+  // Whether a placement was found.
+  bool placeable = 1;
+  // The rank assignments of the placement, in rank order. Empty if none
+  // was found.
+  repeated RankAssignment ranks = 2;
+  // The GPUs that would be held as hot spares, sorted.
+  repeated uint32 spares = 3;
+  // The score of the placement, if one was found.
+  ScoreBreakdown score = 4;
+  // The narrowest domain that holds all the ranks, if a placement was
+  // found.
+  optional uint32 scope_domain_id = 5;
+  // What stood in the way, if no placement was found.
+  ReasonTrail reasons = 6;
+}
+
+// The request of `Explain`.
+message ExplainRequest {
+  // The workload to explain.
+  string workload_id = 1;
+}
+
+// The response of `Explain`.
+message ExplainResponse {
+  // The latest decision about the workload; absent if the scheduler has
+  // decided nothing about it yet.
+  DecisionRecord latest = 1;
+}
+
+// The request of `GetQueueStatus`.
+message GetQueueStatusRequest {
+  // The queue to describe.
+  string queue_id = 1;
+}
+
+// What a queue holds of one GPU model, against its quota.
+message QueueQuotaUsage {
+  // The model. Required.
+  GpuModel model = 1;
+  // GPUs the queue is guaranteed.
+  uint32 guaranteed = 2;
+  // The most GPUs the queue may use.
+  uint32 limit = 3;
+  // GPUs the queue's running workloads hold.
+  uint32 in_use = 4;
+}
+
+// A workload waiting in a queue, and its place in line.
+message QueuedWorkload {
+  // The workload.
+  string workload_id = 1;
+  // Its place among the queue's waiting workloads, from zero: the lower,
+  // the sooner it is tried.
+  uint32 position = 2;
+  // Its priority with aging counted in; higher is tried sooner.
+  sint64 effective_priority = 3;
+}
+
+// The response of `GetQueueStatus`.
+message GetQueueStatusResponse {
+  // How many of the queue's workloads wait.
+  uint32 pending = 1;
+  // How many of the queue's workloads run.
+  uint32 running = 2;
+  // The queue's fair-share standing, in basis points of its weighted
+  // share: what it holds and has held against what its weight entitles it
+  // to. Lower is more deserving. Not capped at 10000, hence 64 bits.
+  uint64 standing_bp = 3;
+  // What the queue holds of each model it may use, in the order models
+  // sort, each model once.
+  repeated QueueQuotaUsage usage = 4;
+  // The reservations held for the queue's workloads, by ID.
+  repeated Reservation reservations = 5;
+  // The queue's waiting workloads, in the order they are tried.
+  repeated QueuedWorkload order = 6;
+}
+
+// The request of `GetClusterStatus`.
+message GetClusterStatusRequest {}
+
+// The response of `GetClusterStatus`: the scheduler and its cluster at a
+// glance, as the answering server sees them.
+message GetClusterStatusResponse {
+  // Whether the answering server leads.
+  bool leader = 1;
+  // The leader epoch the answering server last saw.
+  uint64 epoch = 2;
+  // The store revision the answering server's view of the cluster is at.
+  uint64 mirror_revision = 3;
+  // When the answering server last ran a cycle, if it has run one.
+  optional uint64 last_cycle_ms = 4;
+  // How many workloads wait.
+  uint32 pending = 5;
+  // How many workloads run.
+  uint32 running = 6;
+  // The free GPUs of each model, in the order models sort, each model
+  // once.
+  repeated GpuModelCount free_gpus = 7;
+  // The topology at a glance.
+  TopologySummary topology = 8;
+}
+
+// The request of `WatchNotices`.
+message WatchNoticesRequest {
+  // If set, only notices of cycles from this one on. Notices are not kept:
+  // a watch sees what is sent while it is open.
+  optional uint64 from_cycle = 1;
+}
+
+// One message of the stream `WatchNotices` returns.
+message WatchNoticesResponse {
+  // A notice, with the numbers that tell it apart from every other.
+  NoticeEvent event = 1;
+}
+
+// The request of `WatchDecisions`.
+message WatchDecisionsRequest {
+  // If set, only decisions about this workload.
+  optional string workload_id = 1;
+}
+
+// One message of the stream `WatchDecisions` returns.
+message WatchDecisionsResponse {
+  // A decision that committed.
+  DecisionRecord record = 1;
+}
+
+// The scheduler, as users see it.
+service SchedulerService {
+  // Hands in a workload. It waits in its queue until a cycle places it.
+  rpc SubmitWorkload(SubmitWorkloadRequest) returns (SubmitWorkloadResponse);
+  // Asks for a waiting workload to be withdrawn. The next cycle decides.
+  rpc WithdrawWorkload(WithdrawWorkloadRequest) returns (WithdrawWorkloadResponse);
+  // Returns one workload and where it stands.
+  rpc GetWorkload(GetWorkloadRequest) returns (GetWorkloadResponse);
+  // Lists workloads, a page at a time.
+  rpc ListWorkloads(ListWorkloadsRequest) returns (ListWorkloadsResponse);
+  // Asks for a running, elastic workload to run with another number of
+  // replicas. The next cycle decides.
+  rpc ResizeWorkload(ResizeWorkloadRequest) returns (ResizeWorkloadResponse);
+  // Says where a workload would run if it were submitted now, without
+  // submitting it.
+  rpc PreviewPlacement(PreviewPlacementRequest) returns (PreviewPlacementResponse);
+  // Returns the latest decision about a workload, and what stood in its
+  // way.
+  rpc Explain(ExplainRequest) returns (ExplainResponse);
+  // Describes one queue: what waits, what runs, and what it holds.
+  rpc GetQueueStatus(GetQueueStatusRequest) returns (GetQueueStatusResponse);
+  // Describes the scheduler and its cluster at a glance.
+  rpc GetClusterStatus(GetClusterStatusRequest) returns (GetClusterStatusResponse);
+  // Streams the notices of committed decisions as they are sent.
+  rpc WatchNotices(WatchNoticesRequest) returns (stream WatchNoticesResponse);
+  // Streams decisions as they commit.
+  rpc WatchDecisions(WatchDecisionsRequest) returns (stream WatchDecisionsResponse);
+}
