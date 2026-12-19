@@ -61,9 +61,7 @@ pub use topsched_engine;
 pub use topsched_model;
 pub use topsched_proto;
 
-pub use crate::auth::{
-    authorize, AuthLayer, Authenticator, Operation, Principal, Role, Transport,
-};
+pub use crate::auth::{authorize, AuthLayer, Authenticator, Operation, Principal, Role, Transport};
 pub use crate::config::{ApiConfig, AuthMode, ConfigError, Limits, TlsConfig, TokenEntry};
 pub use crate::convert::{ClusterStatus, TopologySummary, WorkloadPhase, WorkloadView};
 pub use crate::errors::ApiError;

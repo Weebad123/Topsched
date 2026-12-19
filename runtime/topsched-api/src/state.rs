@@ -37,9 +37,9 @@ impl RequestId {
     pub fn from_client(text: &str) -> Option<Self> {
         let fits = !text.is_empty()
             && text.len() <= Self::MAX_CLIENT_LEN
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'));
+            && text.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':')
+            });
         fits.then(|| Self(text.to_owned()))
     }
 
@@ -282,7 +282,9 @@ impl ApiState {
         };
         let tenants = StoreTenants::new(Arc::clone(&store));
         let unfed = |error: std::io::Error| {
-            ConfigError(format!("the feeder of the API's streams could not be started: {error}"))
+            ConfigError(format!(
+                "the feeder of the API's streams could not be started: {error}"
+            ))
         };
         Ok(Self {
             notices: NoticeFeed::notices(events.notices, tenants.clone(), options)

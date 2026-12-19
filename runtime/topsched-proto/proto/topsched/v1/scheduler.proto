@@ -215,6 +215,11 @@ message WatchNoticesResponse {
 message WatchDecisionsRequest {
   // If set, only decisions about this workload.
   optional string workload_id = 1;
+  // If set, the decisions of cycles from this one on that the server
+  // still holds come first, and then those that commit. A client that
+  // reconnects passes the cycle of the last decision it saw: the
+  // decisions of that cycle come again.
+  optional uint64 from_cycle = 2;
 }
 
 // One message of the stream `WatchDecisions` returns.

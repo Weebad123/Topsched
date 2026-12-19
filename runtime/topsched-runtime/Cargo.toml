@@ -1,5 +1,6 @@
 [package]
 name = "topsched-runtime"
+description = "The runtime layer of topsched behind one crate: the store, the engine, the wire format and the API, with a typed client and, to come, an embedded runtime."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,3 +11,57 @@ topsched-store = { path = "../topsched-store" }
 topsched-engine = { path = "../topsched-engine" }
 topsched-proto = { path = "../topsched-proto" }
 topsched-api = { path = "../topsched-api" }
+
+# The client: gRPC over a channel of its own, with TLS.
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "tls-ring"], optional = true }
+tokio = { version = "1", default-features = false, features = ["time"], optional = true }
+futures-core = { version = "0.3", default-features = false, optional = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+thiserror = { version = "2", optional = true }
+
+[features]
+default = ["client"]
+# `client`: the typed client SDK.
+client = [
+    "dep:tonic",
+    "dep:tokio",
+    "dep:futures-core",
+    "dep:futures-util",
+    "dep:serde",
+    "dep:thiserror",
+]
+# `embedded`: store, engine and API in one process. To come.
+embedded = []
+# `testing`: fixtures for the runtime layer's integration tests. To come.
+testing = []
+
+[dev-dependencies]
+# The client's tests serve the API on loopback sockets, behind a layer
+# that injects faults and a proxy that cuts connections.
+axum = { version = "0.8", default-features = false }
+http = "1"
+http-body = "1"
+# Certificates for the TLS tests, made as they run.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+serde_json = "1"
+# The hashes of the tokens the test servers know.
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "router", "transport", "tls-ring"] }
+tower-layer = "0.3"
+tower-service = "0.3"
+
+[[test]]
+name = "client"
+required-features = ["client"]
+
+[[test]]
+name = "retry_safety"
+required-features = ["client"]
+
+[[test]]
+name = "stream_integrity"
+required-features = ["client"]

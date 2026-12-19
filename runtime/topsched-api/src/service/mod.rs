@@ -81,7 +81,11 @@ impl Caller {
     /// # Errors
     ///
     /// [`ApiError::PermissionDenied`].
-    pub fn authorize(&self, operation: Operation, tenant: Option<&TenantId>) -> Result<(), ApiError> {
+    pub fn authorize(
+        &self,
+        operation: Operation,
+        tenant: Option<&TenantId>,
+    ) -> Result<(), ApiError> {
         authorize(&self.principal, operation, tenant)
     }
 

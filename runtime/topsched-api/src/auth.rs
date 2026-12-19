@@ -527,7 +527,11 @@ impl AuthLayer {
     /// A layer that authenticates with `authenticator` and answers in
     /// the manner of `transport`.
     #[must_use]
-    pub fn new(authenticator: Authenticator, request_ids: RequestIds, transport: Transport) -> Self {
+    pub fn new(
+        authenticator: Authenticator,
+        request_ids: RequestIds,
+        transport: Transport,
+    ) -> Self {
         Self {
             authenticator,
             request_ids,

@@ -416,7 +416,10 @@ async fn abuse(cluster: Arc<Cluster>, stop: Arc<AtomicBool>) -> usize {
         let mut client = cluster.scheduler(Some(VIEWER_TOKEN)).await;
         drop(
             client
-                .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+                .watch_decisions(v1::WatchDecisionsRequest {
+                    workload_id: None,
+                    from_cycle: None,
+                })
                 .await,
         );
         // And gRPC calls that are refused.
@@ -569,7 +572,10 @@ async fn streams_stay_whole_while_the_server_is_busy() {
             cluster
                 .scheduler(Some(VIEWER_TOKEN))
                 .await
-                .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+                .watch_decisions(v1::WatchDecisionsRequest {
+                    workload_id: None,
+                    from_cycle: None,
+                })
                 .await
                 .unwrap()
                 .into_inner(),
@@ -736,7 +742,10 @@ async fn a_busy_server_shuts_down_in_order() {
             cluster
                 .scheduler(Some(VIEWER_TOKEN))
                 .await
-                .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+                .watch_decisions(v1::WatchDecisionsRequest {
+                    workload_id: None,
+                    from_cycle: None,
+                })
                 .await
                 .unwrap()
                 .into_inner(),

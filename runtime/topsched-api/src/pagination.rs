@@ -386,8 +386,7 @@ impl Pager {
         let prefix = prefix(kind);
         let (mut at, mut cursor) = match self.continued(token, kind, filter_hash)? {
             Some(token) => {
-                if !token.after_key.starts_with(&prefix) || token.after_key.len() == prefix.len()
-                {
+                if !token.after_key.starts_with(&prefix) || token.after_key.len() == prefix.len() {
                     return Err(bad_token(format!(
                         "the token's key is not a key of {}",
                         kind.segment()

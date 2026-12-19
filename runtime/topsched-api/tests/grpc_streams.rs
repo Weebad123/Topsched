@@ -47,6 +47,7 @@ async fn decisions_of(
         .await
         .watch_decisions(v1::WatchDecisionsRequest {
             workload_id: workload.map(str::to_owned),
+            from_cycle: None,
         })
         .await
         .unwrap()
@@ -174,6 +175,7 @@ async fn decisions_are_streamed_as_they_commit_whole_and_in_order() {
         .await
         .watch_decisions(v1::WatchDecisionsRequest {
             workload_id: Some("Not An Id".into()),
+            from_cycle: None,
         })
         .await
         .expect_err("refused");

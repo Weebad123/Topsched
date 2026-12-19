@@ -76,7 +76,11 @@ async fn fill(h: &Harness) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_empty_queue_and_one_that_does_not_exist() {
     let h = Harness::start("node-a");
-    let status = h.services.cluster.queue_status(&viewer(), &qid("a")).unwrap();
+    let status = h
+        .services
+        .cluster
+        .queue_status(&viewer(), &qid("a"))
+        .unwrap();
     assert_eq!(status.pending, 0);
     assert_eq!(status.running, 0);
     assert_eq!(status.standing_bp, 0);
@@ -84,7 +88,15 @@ async fn an_empty_queue_and_one_that_does_not_exist() {
     assert!(status.reservations.is_empty());
     assert_eq!(status.usage.len(), 1);
     let usage = &status.usage[0];
-    assert_eq!((usage.model.clone(), usage.guaranteed, usage.limit, usage.in_use), (H100, 16, 32, 0));
+    assert_eq!(
+        (
+            usage.model.clone(),
+            usage.guaranteed,
+            usage.limit,
+            usage.in_use
+        ),
+        (H100, 16, 32, 0)
+    );
     assert_eq!(
         h.services.cluster.queue_status(&viewer(), &qid("nowhere")),
         Err(ApiError::not_found("queue", "nowhere"))
@@ -99,17 +111,29 @@ async fn a_queue_shows_its_usage_standing_and_order() {
     fill(&h).await;
     let workloads = &h.services.workloads;
     // Waiting behind the full cluster, in three classes.
-    workloads.submit(&user(), queued("low-1", "a", "low", 4)).unwrap();
-    workloads.submit(&user(), queued("high-1", "a", "high", 4)).unwrap();
-    workloads.submit(&user(), queued("normal-1", "a", "normal", 4)).unwrap();
-    workloads.submit(&user(), queued("normal-2", "a", "normal", 2)).unwrap();
+    workloads
+        .submit(&user(), queued("low-1", "a", "low", 4))
+        .unwrap();
+    workloads
+        .submit(&user(), queued("high-1", "a", "high", 4))
+        .unwrap();
+    workloads
+        .submit(&user(), queued("normal-1", "a", "normal", 4))
+        .unwrap();
+    workloads
+        .submit(&user(), queued("normal-2", "a", "normal", 2))
+        .unwrap();
     let state = h.state.clone();
     h.drive_until("the four wait in queue a", || {
         state.view().queues.pending_count(&qid("a")) == 4
     })
     .await;
 
-    let status = h.services.cluster.queue_status(&viewer(), &qid("a")).unwrap();
+    let status = h
+        .services
+        .cluster
+        .queue_status(&viewer(), &qid("a"))
+        .unwrap();
     assert_eq!(status.pending, 4);
     assert_eq!(status.running, 1);
     assert_eq!(status.usage[0].in_use, 16);
@@ -122,18 +146,31 @@ async fn a_queue_shows_its_usage_standing_and_order() {
         vec![0, 1, 2, 3]
     );
     let priorities: Vec<i64> = status.order.iter().map(|q| q.effective_priority).collect();
-    assert!(priorities.windows(2).all(|pair| pair[0] >= pair[1]), "{priorities:?}");
+    assert!(
+        priorities.windows(2).all(|pair| pair[0] >= pair[1]),
+        "{priorities:?}"
+    );
     assert!(priorities[0] >= 1_000 && priorities[3] >= 100 && priorities[3] < 200);
 
     // Queue b: one running, none waiting.
-    let b = h.services.cluster.queue_status(&viewer(), &qid("b")).unwrap();
+    let b = h
+        .services
+        .cluster
+        .queue_status(&viewer(), &qid("b"))
+        .unwrap();
     assert_eq!((b.pending, b.running, b.usage[0].in_use), (0, 1, 16));
     assert!(b.order.is_empty());
 
     // A submission no cycle has taken in yet waits, with no place yet.
-    workloads.submit(&user(), queued("fresh", "a", "high", 1)).unwrap();
+    workloads
+        .submit(&user(), queued("fresh", "a", "high", 1))
+        .unwrap();
     h.settle().await;
-    let status = h.services.cluster.queue_status(&viewer(), &qid("a")).unwrap();
+    let status = h
+        .services
+        .cluster
+        .queue_status(&viewer(), &qid("a"))
+        .unwrap();
     if matches!(
         h.state.view().records.get(&wid("fresh")),
         Some((record, _)) if matches!(record.status, topsched_api::topsched_engine::WorkloadStatus::Submitted)
@@ -167,10 +204,17 @@ async fn the_order_is_capped() {
         state.view().queues.pending_count(&qid("a")) == extra
     })
     .await;
-    let status = h.services.cluster.queue_status(&viewer(), &qid("a")).unwrap();
+    let status = h
+        .services
+        .cluster
+        .queue_status(&viewer(), &qid("a"))
+        .unwrap();
     assert_eq!(status.pending as usize, extra);
     assert_eq!(status.order.len(), MAX_ORDER);
-    assert_eq!(status.order.last().unwrap().position as usize, MAX_ORDER - 1);
+    assert_eq!(
+        status.order.last().unwrap().position as usize,
+        MAX_ORDER - 1
+    );
     let distinct: BTreeSet<_> = status.order.iter().map(|q| &q.workload).collect();
     assert_eq!(distinct.len(), MAX_ORDER);
     h.stop().await;
@@ -187,8 +231,10 @@ async fn the_cluster_status_counts_what_is_free() {
 
     h.services.workloads.submit(&user(), job("w1", 8)).unwrap();
     let state = h.state.clone();
-    h.drive_until("w1 is placed", || state.view().snapshot.allocations().len() == 1)
-        .await;
+    h.drive_until("w1 is placed", || {
+        state.view().snapshot.allocations().len() == 1
+    })
+    .await;
     let handle = h.handle.clone();
     common::until("the status counts it", || handle.status().running == 1).await;
     let (status, _, free) = h.services.cluster.cluster_status(&viewer()).unwrap();
@@ -211,7 +257,14 @@ async fn the_topology_pages_its_domains_by_id_and_level() {
         let mut ids = Vec::new();
         loop {
             let (summary, page) = cluster
-                .topology(&admin(), level, &PageRequest { page_size: size, token: token.clone() })
+                .topology(
+                    &admin(),
+                    level,
+                    &PageRequest {
+                        page_size: size,
+                        token: token.clone(),
+                    },
+                )
                 .unwrap();
             assert_eq!(summary.gpu_count, 32);
             assert!(page.items.len() <= size as usize);
@@ -284,10 +337,15 @@ async fn a_domain_shows_its_children_gpus_uplinks_and_what_is_free() {
     assert_eq!(detail.free.get(&H100), Some(&8));
 
     // A gang on the node: its GPUs are no longer free.
-    h.services.workloads.submit(&user(), training("w1", 1, 8)).unwrap();
+    h.services
+        .workloads
+        .submit(&user(), training("w1", 1, 8))
+        .unwrap();
     let state = h.state.clone();
-    h.drive_until("w1 is placed", || state.view().snapshot.allocations().len() == 1)
-        .await;
+    h.drive_until("w1 is placed", || {
+        state.view().snapshot.allocations().len() == 1
+    })
+    .await;
     let total: u32 = topology
         .domains_at(TopologyLevel::Node)
         .iter()
@@ -324,7 +382,14 @@ async fn allocations_and_reservations_are_listed_from_the_store() {
         let mut all = Vec::new();
         loop {
             let page = cluster
-                .allocations(&admin(), filters, &PageRequest { page_size: size, token: token.clone() })
+                .allocations(
+                    &admin(),
+                    filters,
+                    &PageRequest {
+                        page_size: size,
+                        token: token.clone(),
+                    },
+                )
                 .unwrap();
             all.extend(page.items);
             token = page.next_token;
@@ -385,11 +450,18 @@ async fn allocations_and_reservations_are_listed_from_the_store() {
     );
 
     let reservations = cluster
-        .reservations(&admin(), &ReservationFilters::default(), &PageRequest::first())
+        .reservations(
+            &admin(),
+            &ReservationFilters::default(),
+            &PageRequest::first(),
+        )
         .unwrap();
     assert_eq!(reservations.items.len(), view.snapshot.reservations().len());
     assert!(reservations.is_last());
-    assert_eq!(reservations.revision, h.store.current_revision().min(reservations.revision));
+    assert_eq!(
+        reservations.revision,
+        h.store.current_revision().min(reservations.revision)
+    );
     h.stop().await;
 }
 
@@ -405,8 +477,16 @@ async fn who_may_read_what() {
         cluster.queue_status(&who, &qid("a")).unwrap();
         cluster.cluster_status(&who).unwrap();
         // The administrator's are not.
-        assert_eq!(cluster.topology(&who, None, &PageRequest::first()).map(|_| ()), admin_only);
-        assert_eq!(cluster.domain(&who, DomainId::new(0)).map(|_| ()), admin_only);
+        assert_eq!(
+            cluster
+                .topology(&who, None, &PageRequest::first())
+                .map(|_| ()),
+            admin_only
+        );
+        assert_eq!(
+            cluster.domain(&who, DomainId::new(0)).map(|_| ()),
+            admin_only
+        );
         assert_eq!(
             cluster
                 .allocations(&who, &AllocationFilters::default(), &PageRequest::first())
@@ -420,8 +500,13 @@ async fn who_may_read_what() {
             admin_only
         );
         // Not even for a domain that does not exist.
-        assert_eq!(cluster.domain(&who, DomainId::new(9_999)).map(|_| ()), admin_only);
+        assert_eq!(
+            cluster.domain(&who, DomainId::new(9_999)).map(|_| ()),
+            admin_only
+        );
     }
-    cluster.topology(&admin(), None, &PageRequest::first()).unwrap();
+    cluster
+        .topology(&admin(), None, &PageRequest::first())
+        .unwrap();
     h.stop().await;
 }

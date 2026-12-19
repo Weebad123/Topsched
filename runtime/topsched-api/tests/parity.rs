@@ -1940,7 +1940,10 @@ async fn grpc_call(op: Op, tag: &str, s: &mut Scheduler, a: &mut Admin) -> Resul
             .await
             .map(drop),
         Op::WatchDecisions => s
-            .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+            .watch_decisions(v1::WatchDecisionsRequest {
+                workload_id: None,
+                from_cycle: None,
+            })
             .await
             .map(drop),
         Op::Bootstrap => a.bootstrap(bootstrap_parts().1).await.map(drop),
@@ -2114,7 +2117,10 @@ async fn streams_agree() {
         let mut client = cluster.scheduler(Some(token)).await;
         grpc_decisions.push(
             client
-                .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+                .watch_decisions(v1::WatchDecisionsRequest {
+                    workload_id: None,
+                    from_cycle: None,
+                })
                 .await
                 .unwrap()
                 .into_inner(),

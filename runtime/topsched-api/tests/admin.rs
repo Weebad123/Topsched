@@ -7,8 +7,8 @@ mod common;
 use std::sync::Arc;
 
 use common::{
-    admin, api_config, caller, classes, job, queues, tenants, tokens, topology_spec, user,
-    viewer, Harness,
+    admin, api_config, caller, classes, job, queues, tenants, tokens, topology_spec, user, viewer,
+    Harness,
 };
 use topsched_api::service::{AdminService, BootstrapRequest, Fault, Services};
 use topsched_api::topsched_engine::topsched_core::cycle::{PolicyConfig, PolicySet, Signal};
@@ -88,22 +88,37 @@ async fn a_bootstrap_checks_its_policy_projects_and_cluster() {
         Err(ApiError::InvalidArgument { path, .. }) => path,
         other => panic!("{other:?}"),
     };
-    assert_eq!(path_of(service.bootstrap(&admin(), request("not = [toml"))), "policy_toml");
-    assert_eq!(path_of(service.bootstrap(&admin(), request("no_such_field = 1"))), "policy_toml");
     assert_eq!(
-        path_of(service.bootstrap(&admin(), request("[placement]\ncross_domain_share_bp = 20000"))),
+        path_of(service.bootstrap(&admin(), request("not = [toml"))),
+        "policy_toml"
+    );
+    assert_eq!(
+        path_of(service.bootstrap(&admin(), request("no_such_field = 1"))),
+        "policy_toml"
+    );
+    assert_eq!(
+        path_of(service.bootstrap(
+            &admin(),
+            request("[placement]\ncross_domain_share_bp = 20000")
+        )),
         "policy_toml"
     );
 
     let mut no_projects = request("");
     no_projects.projects.clear();
-    assert_eq!(path_of(service.bootstrap(&admin(), no_projects)), "queues[0].project_id");
+    assert_eq!(
+        path_of(service.bootstrap(&admin(), no_projects)),
+        "queues[0].project_id"
+    );
     let mut stranger = request("");
     stranger.projects.push(Project {
         id: "other".parse().unwrap(),
         tenant: common::tenant_id("globex"),
     });
-    assert_eq!(path_of(service.bootstrap(&admin(), stranger)), "projects[1].tenant_id");
+    assert_eq!(
+        path_of(service.bootstrap(&admin(), stranger)),
+        "projects[1].tenant_id"
+    );
     let mut twice = request("");
     twice.projects.push(projects()[0].clone());
     assert_eq!(path_of(service.bootstrap(&admin(), twice)), "projects[1]");
@@ -134,16 +149,25 @@ async fn a_bootstrap_checks_its_policy_projects_and_cluster() {
 async fn a_signal_pushed_by_an_administrator_reaches_the_cycle() {
     let h = Harness::start("node-a");
     h.lead().await;
-    h.services.workloads.submit(&user(), job("big", 64)).unwrap();
+    h.services
+        .workloads
+        .submit(&user(), job("big", 64))
+        .unwrap();
     h.settle().await;
     h.services
         .admin
-        .push_signal(&admin(), Signal::Withdraw { workload: wid("big") })
+        .push_signal(
+            &admin(),
+            Signal::Withdraw {
+                workload: wid("big"),
+            },
+        )
         .unwrap();
     let state = h.state.clone();
-    h.drive_until("big has ended", || {
-        matches!(state.view().records.get(&wid("big")), Some((record, _)) if !record.is_live())
-    })
+    h.drive_until(
+        "big has ended",
+        || matches!(state.view().records.get(&wid("big")), Some((record, _)) if !record.is_live()),
+    )
     .await;
     h.stop().await;
 }
@@ -153,13 +177,25 @@ async fn health_is_written_only_for_components_that_exist() {
     let h = Harness::start("node-a");
     let service = &h.services.admin;
     let record = |component, state| {
-        HealthRecord::new(component, state, RiskScore::MIN, vec!["check".into()], h.state.now())
+        HealthRecord::new(
+            component,
+            state,
+            RiskScore::MIN,
+            vec!["check".into()],
+            h.state.now(),
+        )
     };
     let first = service
-        .set_health(&admin(), record(ComponentRef::Gpu(GpuId::new(3)), HealthState::Suspect))
+        .set_health(
+            &admin(),
+            record(ComponentRef::Gpu(GpuId::new(3)), HealthState::Suspect),
+        )
         .unwrap();
     let second = service
-        .set_health(&admin(), record(ComponentRef::Gpu(GpuId::new(3)), HealthState::Degraded))
+        .set_health(
+            &admin(),
+            record(ComponentRef::Gpu(GpuId::new(3)), HealthState::Degraded),
+        )
         .unwrap();
     assert!(second > first);
     h.settle().await;
@@ -176,7 +212,13 @@ async fn health_is_written_only_for_components_that_exist() {
     ] {
         let result = service.set_health(&admin(), record(component, HealthState::Quarantined));
         assert!(
-            matches!(&result, Err(ApiError::NotFound { kind: "component", .. })),
+            matches!(
+                &result,
+                Err(ApiError::NotFound {
+                    kind: "component",
+                    ..
+                })
+            ),
             "{component:?}: {result:?}"
         );
     }
@@ -233,7 +275,9 @@ async fn every_fault_makes_its_record_and_a_repair_undoes_it() {
             "injected fault: node down",
         ),
         (
-            Fault::PlaneDown { plane: PlaneId::new(3) },
+            Fault::PlaneDown {
+                plane: PlaneId::new(3),
+            },
             ComponentRef::Plane(PlaneId::new(3)),
             HealthState::Quarantined,
             RiskScore::MAX,
@@ -245,14 +289,23 @@ async fn every_fault_makes_its_record_and_a_repair_undoes_it() {
         let (records, revision) = service.inject_fault(&admin(), fault.clone()).unwrap();
         assert_eq!(
             records,
-            vec![HealthRecord::new(component, state, risk, vec![reason.into()], now)],
+            vec![HealthRecord::new(
+                component,
+                state,
+                risk,
+                vec![reason.into()],
+                now
+            )],
             "{fault:?}"
         );
         assert!(revision > last);
         last = revision;
     }
     h.settle().await;
-    assert_eq!(h.state.view().snapshot.gpu_health(GpuId::new(5)).0, Placeability::Excluded);
+    assert_eq!(
+        h.state.view().snapshot.gpu_health(GpuId::new(5)).0,
+        Placeability::Excluded
+    );
 
     let (records, _) = service
         .inject_fault(
@@ -265,10 +318,18 @@ async fn every_fault_makes_its_record_and_a_repair_undoes_it() {
     assert_eq!(records[0].state(), HealthState::Healthy);
     assert_eq!(records[0].risk(), RiskScore::MIN);
     h.settle().await;
-    assert_eq!(h.state.view().snapshot.gpu_health(GpuId::new(5)).0, Placeability::Placeable);
+    assert_eq!(
+        h.state.view().snapshot.gpu_health(GpuId::new(5)).0,
+        Placeability::Placeable
+    );
 
     assert!(matches!(
-        service.inject_fault(&admin(), Fault::PlaneDown { plane: PlaneId::new(99) }),
+        service.inject_fault(
+            &admin(),
+            Fault::PlaneDown {
+                plane: PlaneId::new(99)
+            }
+        ),
         Err(ApiError::NotFound { .. })
     ));
     h.stop().await;
@@ -291,16 +352,27 @@ async fn only_the_leader_runs_a_cycle_when_asked() {
     )
     .unwrap();
     let following = Services::new(
-        ApiState::new(follower.clone(), h.store.clone(), api_config("node-b", tokens())).unwrap(),
+        ApiState::new(
+            follower.clone(),
+            h.store.clone(),
+            api_config("node-b", tokens()),
+        )
+        .unwrap(),
     );
     common::until("node-b has stepped", || !follower.status().leader).await;
-    assert_eq!(following.admin.trigger_cycle(&admin()), Err(ApiError::NotLeader));
+    assert_eq!(
+        following.admin.trigger_cycle(&admin()),
+        Err(ApiError::NotLeader)
+    );
 
     let before = h.handle.status().last_cycle.map_or(0, |cycle| cycle.number);
     assert_eq!(h.services.admin.trigger_cycle(&admin()), Ok(true));
     let handle = h.handle.clone();
     h.drive_until("a cycle ran", || {
-        handle.status().last_cycle.is_some_and(|cycle| cycle.number > before)
+        handle
+            .status()
+            .last_cycle
+            .is_some_and(|cycle| cycle.number > before)
     })
     .await;
     follower.shutdown().await;
@@ -339,13 +411,24 @@ async fn a_policy_is_written_by_compare_and_swap() {
     let h = Harness::start("node-a");
     let service = &h.services.admin;
     let conflict = |result: Result<Revision, ApiError>| {
-        assert!(matches!(result, Err(ApiError::Conflict { .. })), "{result:?}");
+        assert!(
+            matches!(result, Err(ApiError::Conflict { .. })),
+            "{result:?}"
+        );
     };
 
     // A new version: only if there is none yet.
-    let first = service.set_policy(&admin(), "default", 2, "", None).unwrap();
+    let first = service
+        .set_policy(&admin(), "default", 2, "", None)
+        .unwrap();
     conflict(service.set_policy(&admin(), "default", 2, "", None));
-    conflict(service.set_policy(&admin(), "default", 2, "", Some(Revision::new(first.get() - 1))));
+    conflict(service.set_policy(
+        &admin(),
+        "default",
+        2,
+        "",
+        Some(Revision::new(first.get() - 1)),
+    ));
     let second = service
         .set_policy(&admin(), "default", 2, "tie_shuffle = true", Some(first))
         .unwrap();
@@ -359,20 +442,41 @@ async fn a_policy_is_written_by_compare_and_swap() {
         Err(ApiError::InvalidArgument { path, .. }) => path,
         other => panic!("{other:?}"),
     };
-    assert_eq!(path_of(service.set_policy(&admin(), "default", 4, "x = [", None)), "policy_toml");
+    assert_eq!(
+        path_of(service.set_policy(&admin(), "default", 4, "x = [", None)),
+        "policy_toml"
+    );
     assert_eq!(
         path_of(service.set_policy(&admin(), "default", 4, "name = \"other\"", None)),
         "policy_toml"
     );
-    assert_eq!(path_of(service.set_policy(&admin(), "default", 4, "version = 5", None)), "policy_toml");
     assert_eq!(
-        path_of(service.set_policy(&admin(), "default", 4, "[placement]\nmax_scope_level = \"gpu\"", None)),
+        path_of(service.set_policy(&admin(), "default", 4, "version = 5", None)),
         "policy_toml"
     );
-    assert_eq!(path_of(service.set_policy(&admin(), "Bad Name!", 4, "", None)), "name");
+    assert_eq!(
+        path_of(service.set_policy(
+            &admin(),
+            "default",
+            4,
+            "[placement]\nmax_scope_level = \"gpu\"",
+            None
+        )),
+        "policy_toml"
+    );
+    assert_eq!(
+        path_of(service.set_policy(&admin(), "Bad Name!", 4, "", None)),
+        "name"
+    );
     // Agreeing values are fine.
     service
-        .set_policy(&admin(), "default", 4, "name = \"default\"\nversion = 4", None)
+        .set_policy(
+            &admin(),
+            "default",
+            4,
+            "name = \"default\"\nversion = 4",
+            None,
+        )
         .unwrap();
     h.stop().await;
 }
@@ -451,7 +555,12 @@ async fn only_an_administrator_may_administer() {
         assert_eq!(service.set_health(&who, gpu.clone()).map(|_| ()), denied);
         assert_eq!(
             service
-                .inject_fault(&who, Fault::NodeDown { node: NodeId::new(0) })
+                .inject_fault(
+                    &who,
+                    Fault::NodeDown {
+                        node: NodeId::new(0)
+                    }
+                )
                 .map(|_| ()),
             denied
         );

@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use topsched_api::config::Limits;
 use topsched_api::pagination::{
-    FilterHash, NoFilter, Page, PageFilter, PageToken, Pager, EXPIRED, SCAN_BUDGET,
-    TOKEN_VERSION,
+    FilterHash, NoFilter, Page, PageFilter, PageToken, Pager, EXPIRED, SCAN_BUDGET, TOKEN_VERSION,
 };
 use topsched_api::topsched_engine::topsched_store::codec::{AnyCodec, Codec, SCHEMA_V1};
 use topsched_api::topsched_engine::topsched_store::keys::{Key, KeyKind};
@@ -29,7 +28,9 @@ fn colour(n: u32) -> &'static str {
 }
 
 fn key(n: u32) -> Vec<u8> {
-    Key::new(KeyKind::Queue, format!("q-{n:06}")).unwrap().to_bytes()
+    Key::new(KeyKind::Queue, format!("q-{n:06}"))
+        .unwrap()
+        .to_bytes()
 }
 
 fn encode(item: &Item) -> Vec<u8> {
@@ -71,11 +72,17 @@ fn store_of(count: u32) -> MemoryStore {
         .txn(TxnRequest::when([]).then([
             Op::put(
                 Key::new(KeyKind::PriorityClass, "zz").unwrap().to_bytes(),
-                encode(&Item { n: 9, colour: "x".into() }),
+                encode(&Item {
+                    n: 9,
+                    colour: "x".into(),
+                }),
             ),
             Op::put(
                 Key::new(KeyKind::Tenant, "aa").unwrap().to_bytes(),
-                encode(&Item { n: 9, colour: "x".into() }),
+                encode(&Item {
+                    n: 9,
+                    colour: "x".into(),
+                }),
             ),
         ]))
         .unwrap();
@@ -122,7 +129,11 @@ fn list_all<F: PageFilter<Item>>(
         let page = pager
             .read_page::<Item, F>(store, KeyKind::Queue, filters, page_size, token.as_deref())
             .unwrap();
-        let effective = if page_size == 0 { Limits::default().default_page_size } else { page_size };
+        let effective = if page_size == 0 {
+            Limits::default().default_page_size
+        } else {
+            page_size
+        };
         assert!(page.items.len() <= effective as usize);
         token = page.next_token.clone();
         pages.push(page);
@@ -156,7 +167,9 @@ fn a_token_round_trips_and_starts_with_its_version() {
         filter_hash: 0xdead_beef,
     };
     let text = token.encode();
-    assert!(text.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    assert!(text
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
     assert!(text.starts_with("01"), "{text}");
     assert_eq!(PageToken::decode(&text), Ok(token.clone()));
     // Postcard bytes, as hex.
@@ -205,7 +218,11 @@ fn a_token_that_is_not_one_is_refused_at_page_token() {
     // Another version is named as such.
     let mut other = good.clone();
     other.replace_range(0..2, "02");
-    assert!(token_error(&other).contains("version 2"), "{}", token_error(&other));
+    assert!(
+        token_error(&other).contains("version 2"),
+        "{}",
+        token_error(&other)
+    );
 }
 
 #[test]
@@ -221,7 +238,10 @@ fn fnv1a_is_the_standard_one() {
     let mut b = FilterHash::default();
     b.field("a", &"bc");
     assert_ne!(a.finish(), b.finish());
-    assert_eq!(<NoFilter as PageFilter<Item>>::filter_hash(&NoFilter), hash(b""));
+    assert_eq!(
+        <NoFilter as PageFilter<Item>>::filter_hash(&NoFilter),
+        hash(b"")
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -295,7 +315,10 @@ fn a_token_read_twice_gives_the_same_page() {
     delete(&store, 10..20);
     let b = again();
     assert_eq!(a, b);
-    assert_eq!(numbers(&a.items.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>()), (10..20).collect::<Vec<_>>());
+    assert_eq!(
+        numbers(&a.items.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>()),
+        (10..20).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -336,7 +359,9 @@ fn writes_while_paging_change_nothing_of_the_listing() {
     // And a listing begun now sees the store as it is now.
     let (_, now) = list_all(&store, &NoFilter, 1_000, |_| {});
     assert!(now.len() > 300 - 2 * pages.len());
-    assert!(now.iter().all(|item| item.colour.ends_with("-rewritten") || item.colour.ends_with("-new")));
+    assert!(now
+        .iter()
+        .all(|item| item.colour.ends_with("-rewritten") || item.colour.ends_with("-new")));
 }
 
 #[test]
@@ -356,7 +381,13 @@ fn listings_at_different_revisions_do_not_disturb_each_other() {
     assert!(second.is_last());
     // The older listing goes on at its own revision.
     let mut token = first.next_token.clone();
-    let mut older = numbers(&first.items.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>());
+    let mut older = numbers(
+        &first
+            .items
+            .iter()
+            .map(|(i, _)| i.clone())
+            .collect::<Vec<_>>(),
+    );
     while let Some(text) = token {
         let page = pager
             .read_page::<Item, _>(&store, KeyKind::Queue, &NoFilter, 20, Some(&text))
@@ -443,8 +474,7 @@ fn a_token_with_other_filters_is_refused() {
 fn a_token_of_another_kind_or_forged_key_is_refused() {
     let store = store_of(50);
     let token = first_token(&store, &NoFilter);
-    let result =
-        pager().read_page::<Item, _>(&store, KeyKind::Tenant, &NoFilter, 5, Some(&token));
+    let result = pager().read_page::<Item, _>(&store, KeyKind::Tenant, &NoFilter, 5, Some(&token));
     assert!(
         matches!(&result, Err(ApiError::InvalidArgument { path, message })
             if path == "page_token" && message.contains("queue")),
@@ -452,24 +482,14 @@ fn a_token_of_another_kind_or_forged_key_is_refused() {
     );
     let mut forged = PageToken::decode(&token).unwrap();
     forged.after_key = Key::new(KeyKind::Tenant, "aa").unwrap().to_bytes();
-    let result = pager().read_page::<Item, _>(
-        &store,
-        KeyKind::Queue,
-        &NoFilter,
-        5,
-        Some(&forged.encode()),
-    );
+    let result =
+        pager().read_page::<Item, _>(&store, KeyKind::Queue, &NoFilter, 5, Some(&forged.encode()));
     assert!(matches!(&result, Err(ApiError::InvalidArgument { path, .. }) if path == "page_token"));
     // Ahead of the store.
     let mut future = PageToken::decode(&token).unwrap();
     future.revision = Revision::new(store.current_revision().get() + 10);
-    let result = pager().read_page::<Item, _>(
-        &store,
-        KeyKind::Queue,
-        &NoFilter,
-        5,
-        Some(&future.encode()),
-    );
+    let result =
+        pager().read_page::<Item, _>(&store, KeyKind::Queue, &NoFilter, 5, Some(&future.encode()));
     assert!(
         matches!(&result, Err(ApiError::InvalidArgument { path, message })
             if path == "page_token" && message.contains("not reached")),
@@ -542,10 +562,14 @@ fn an_empty_kind_is_one_empty_last_page() {
 fn a_value_that_is_not_the_listed_type_is_an_internal_error() {
     let store = store_of(3);
     store
-        .txn(TxnRequest::when([]).then([Op::put(
-            key(1),
-            AnyCodec::default().encode(&"just a string", SCHEMA_V1).unwrap(),
-        )]))
+        .txn(
+            TxnRequest::when([]).then([Op::put(
+                key(1),
+                AnyCodec::default()
+                    .encode(&"just a string", SCHEMA_V1)
+                    .unwrap(),
+            )]),
+        )
         .unwrap();
     let result = pager().read_page::<Item, _>(&store, KeyKind::Queue, &NoFilter, 10, None);
     assert!(
@@ -592,19 +616,44 @@ fn a_list_in_memory_pages_the_same_way() {
                 break;
             }
         }
-        assert_eq!(all, (0..95).filter(|n| n % 2 == 0).collect::<Vec<_>>(), "{size}");
+        assert_eq!(
+            all,
+            (0..95).filter(|n| n % 2 == 0).collect::<Vec<_>>(),
+            "{size}"
+        );
         // No empty page at the end of a list in memory.
         assert_eq!(pages, 48_usize.div_ceil(size as usize), "{size}");
     }
     // Its tokens are of its kind and filters.
     let first = pager()
-        .page_in_memory(items.clone(), KeyKind::Topology, &Even, 5, None, Revision::new(4))
+        .page_in_memory(
+            items.clone(),
+            KeyKind::Topology,
+            &Even,
+            5,
+            None,
+            Revision::new(4),
+        )
         .unwrap();
     let token = first.next_token.unwrap();
     assert!(pager()
-        .page_in_memory(items.clone(), KeyKind::Topology, &NoFilter, 5, Some(&token), Revision::new(4))
+        .page_in_memory(
+            items.clone(),
+            KeyKind::Topology,
+            &NoFilter,
+            5,
+            Some(&token),
+            Revision::new(4)
+        )
         .is_err());
     assert!(pager()
-        .page_in_memory(items, KeyKind::Queue, &Even, 5, Some(&token), Revision::new(4))
+        .page_in_memory(
+            items,
+            KeyKind::Queue,
+            &Even,
+            5,
+            Some(&token),
+            Revision::new(4)
+        )
         .is_err());
 }

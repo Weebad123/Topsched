@@ -21,7 +21,8 @@ use topsched_model::gpu::GpuModel;
 use topsched_model::ids::{DomainId, QueueId, WorkloadId};
 use topsched_model::reservation::{Reservation, ReservationState};
 use topsched_model::topology::{Domain, Endpoint, Gpu, Link, TopologyLevel};
-use topsched_proto::v1;
+use topsched_proto::convert::{list, req};
+use topsched_proto::{v1, ConvertError, ConvertResult, ConvertResultExt};
 
 use super::{pager, Caller};
 use crate::auth::Operation;
@@ -250,8 +251,11 @@ impl ClusterService {
         );
 
         let quota = registered.quota();
-        let models: BTreeSet<&GpuModel> =
-            quota.limit().keys().chain(quota.guaranteed().keys()).collect();
+        let models: BTreeSet<&GpuModel> = quota
+            .limit()
+            .keys()
+            .chain(quota.guaranteed().keys())
+            .collect();
         let usage = models
             .into_iter()
             .map(|model| QuotaUsage {
@@ -489,7 +493,11 @@ impl From<&QueueStatus> for v1::GetQueueStatusResponse {
                     in_use: usage.in_use,
                 })
                 .collect(),
-            reservations: status.reservations.iter().map(v1::Reservation::from).collect(),
+            reservations: status
+                .reservations
+                .iter()
+                .map(v1::Reservation::from)
+                .collect(),
             order: status
                 .order
                 .iter()
@@ -512,5 +520,58 @@ impl From<&DomainDetail> for v1::GetDomainResponse {
             uplinks: detail.uplinks.iter().map(v1::Link::from).collect(),
             free: crate::convert::model_counts(&detail.free),
         }
+    }
+}
+
+impl TryFrom<v1::GetQueueStatusResponse> for QueueStatus {
+    type Error = ConvertError;
+
+    /// # Errors
+    ///
+    /// At the field that is missing or does not convert.
+    fn try_from(status: v1::GetQueueStatusResponse) -> ConvertResult<Self> {
+        Ok(Self {
+            pending: status.pending,
+            running: status.running,
+            standing_bp: status.standing_bp,
+            usage: list(status.usage, "usage", |usage: v1::QueueQuotaUsage| {
+                Ok(QuotaUsage {
+                    model: req(usage.model, "model")
+                        .and_then(|model| GpuModel::try_from(model).at("model"))?,
+                    guaranteed: usage.guaranteed,
+                    limit: usage.limit,
+                    in_use: usage.in_use,
+                })
+            })?,
+            reservations: list(status.reservations, "reservations", Reservation::try_from)?,
+            order: list(status.order, "order", |queued: v1::QueuedWorkload| {
+                Ok(QueuedWorkload {
+                    workload: queued
+                        .workload_id
+                        .parse()
+                        .map_err(|error| ConvertError::model("workload_id", error))?,
+                    position: queued.position,
+                    effective_priority: queued.effective_priority,
+                })
+            })?,
+        })
+    }
+}
+
+impl TryFrom<v1::GetDomainResponse> for DomainDetail {
+    type Error = ConvertError;
+
+    /// # Errors
+    ///
+    /// At the field that is missing or does not convert.
+    fn try_from(detail: v1::GetDomainResponse) -> ConvertResult<Self> {
+        Ok(Self {
+            domain: req(detail.domain, "domain")
+                .and_then(|domain| Domain::try_from(domain).at("domain"))?,
+            children: list(detail.children, "children", Domain::try_from)?,
+            gpus: list(detail.gpus, "gpus", Gpu::try_from)?,
+            uplinks: list(detail.uplinks, "uplinks", Link::try_from)?,
+            free: crate::convert::model_counts_from(detail.free, "free")?,
+        })
     }
 }

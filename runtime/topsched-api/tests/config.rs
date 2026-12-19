@@ -477,11 +477,9 @@ fn a_file_is_loaded_overridden_and_then_checked() {
     .unwrap();
     let ConfigError(why) = ApiConfig::load_with_env(&path, []).unwrap_err();
     assert!(why.starts_with("limits.default_page_size: "), "{why}");
-    let config = ApiConfig::load_with_env(
-        &path,
-        [var("TOPSCHED_API_LIMITS__MAX_PAGE_SIZE", "500")],
-    )
-    .unwrap();
+    let config =
+        ApiConfig::load_with_env(&path, [var("TOPSCHED_API_LIMITS__MAX_PAGE_SIZE", "500")])
+            .unwrap();
     assert_eq!(config.limits.default_page_size, 500);
     assert_eq!(config.limits.max_page_size, 500);
 

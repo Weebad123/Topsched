@@ -107,11 +107,9 @@ impl Fault {
                 HealthState::Quarantined,
                 "injected fault: plane down".to_owned(),
             ),
-            Self::RepairComponent { component } => (
-                *component,
-                HealthState::Healthy,
-                "repaired".to_owned(),
-            ),
+            Self::RepairComponent { component } => {
+                (*component, HealthState::Healthy, "repaired".to_owned())
+            }
         }
     }
 }
@@ -262,7 +260,11 @@ impl AdminService {
         let policy = parse_policy(&request.policy_toml, None, None)?;
         let mut projects = std::collections::BTreeSet::new();
         for (index, project) in request.projects.iter().enumerate() {
-            if !request.tenants.iter().any(|tenant| tenant.id == project.tenant) {
+            if !request
+                .tenants
+                .iter()
+                .any(|tenant| tenant.id == project.tenant)
+            {
                 return Err(ApiError::invalid_argument(
                     format!("projects[{index}].tenant_id"),
                     format!("tenant {} is not among the tenants", project.tenant),
@@ -271,7 +273,10 @@ impl AdminService {
             if !projects.insert((&project.tenant, &project.id)) {
                 return Err(ApiError::invalid_argument(
                     format!("projects[{index}]"),
-                    format!("project {} of tenant {} is given twice", project.id, project.tenant),
+                    format!(
+                        "project {} of tenant {} is given twice",
+                        project.id, project.tenant
+                    ),
                 ));
             }
         }
@@ -296,7 +301,10 @@ impl AdminService {
             &policy,
         )
         .map_err(|error| caller.engine_error(error))?;
-        Ok((self.state.store.current_revision(), !report.written.is_empty()))
+        Ok((
+            self.state.store.current_revision(),
+            !report.written.is_empty(),
+        ))
     }
 
     /// Pushes `signal` into the engine's inbox, for its next cycle.

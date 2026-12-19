@@ -338,7 +338,11 @@ impl WorkloadView {
     /// The view of `record`, written at `revision`, given the engine's
     /// latest decision about it.
     #[must_use]
-    pub fn of(record: &WorkloadRecord, revision: Revision, latest: Option<&DecisionRecord>) -> Self {
+    pub fn of(
+        record: &WorkloadRecord,
+        revision: Revision,
+        latest: Option<&DecisionRecord>,
+    ) -> Self {
         Self {
             spec: record.spec.clone(),
             status: WorkloadStatusView::of(record, latest),
@@ -471,8 +475,7 @@ impl TryFrom<v1::TopologySummary> for TopologySummary {
         let mut previous = None;
         for (index, entry) in summary.levels.into_iter().enumerate() {
             let path = format!("levels[{index}]");
-            let level: v1::TopologyLevel =
-                enum_from_i32(entry.level, &format!("{path}.level"))?;
+            let level: v1::TopologyLevel = enum_from_i32(entry.level, &format!("{path}.level"))?;
             let level = TopologyLevel::try_from(level).at(&format!("{path}.level"))?;
             ordered(previous, level, &path, |level| format!("{level:?}"))?;
             previous = Some(level);

@@ -24,7 +24,12 @@ fn request_ids_are_the_node_and_a_counter() {
     let first: Vec<String> = (0..4).map(|_| ids.next().to_string()).collect();
     assert_eq!(
         first,
-        ["scheduler-a-1", "scheduler-a-2", "scheduler-a-3", "scheduler-a-4"]
+        [
+            "scheduler-a-1",
+            "scheduler-a-2",
+            "scheduler-a-3",
+            "scheduler-a-4"
+        ]
     );
     // A clone counts on, not over.
     let clone = ids.clone();
@@ -32,7 +37,10 @@ fn request_ids_are_the_node_and_a_counter() {
     assert_eq!(ids.next().as_str(), "scheduler-a-6");
     // Nothing random: another generator of the same node starts the
     // same way.
-    assert_eq!(RequestIds::new("scheduler-a").next().as_str(), "scheduler-a-1");
+    assert_eq!(
+        RequestIds::new("scheduler-a").next().as_str(),
+        "scheduler-a-1"
+    );
 }
 
 #[test]
@@ -57,13 +65,21 @@ fn request_ids_are_unique_across_threads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_state_is_built_from_the_engine_the_store_and_the_settings() {
     let (handle, store, _) = engine("node-a");
-    let state = ApiState::new(handle.clone(), store.clone(), api_config("node-a", tokens())).unwrap();
+    let state = ApiState::new(
+        handle.clone(),
+        store.clone(),
+        api_config("node-a", tokens()),
+    )
+    .unwrap();
 
     assert_eq!(state.config.engine.node_id, "node-a");
     assert_eq!(state.config.limits.default_page_size, 100);
     // The authenticator is the configuration's.
     assert!(!state.authenticator.is_open());
-    let who = state.authenticator.authenticate(Some(&bearer(ADMIN_TOKEN))).unwrap();
+    let who = state
+        .authenticator
+        .authenticate(Some(&bearer(ADMIN_TOKEN)))
+        .unwrap();
     assert_eq!(who.role, Role::Admin);
     assert_eq!(
         state.authenticator.authenticate(None),
@@ -71,7 +87,10 @@ async fn the_state_is_built_from_the_engine_the_store_and_the_settings() {
     );
     // The store is the engine's.
     assert_eq!(state.store.current_revision(), store.current_revision());
-    assert_eq!(state.typed.store().current_revision(), store.current_revision());
+    assert_eq!(
+        state.typed.store().current_revision(),
+        store.current_revision()
+    );
 
     // Request IDs carry the node's name, and clones share the count.
     assert_eq!(state.next_request_id().as_str(), "node-a-1");
@@ -112,7 +131,12 @@ async fn settings_that_break_a_rule_make_no_state() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_view_is_the_engines_and_follows_it() {
     let (handle, store, _) = engine("node-a");
-    let state = ApiState::new(handle.clone(), store.clone(), api_config("node-a", tokens())).unwrap();
+    let state = ApiState::new(
+        handle.clone(),
+        store.clone(),
+        api_config("node-a", tokens()),
+    )
+    .unwrap();
 
     let before = state.view();
     assert_eq!(before.topology.gpu_count(), 32);
@@ -187,7 +211,11 @@ async fn the_state_feeds_its_streams_from_the_engine() {
     state.engine.submit_workload(job("w1", 2)).unwrap();
     let placed = async {
         loop {
-            let event = stream.next().await.expect("the feed goes on").expect("no error");
+            let event = stream
+                .next()
+                .await
+                .expect("the feed goes on")
+                .expect("no error");
             if event.item.workload == Some(wid("w1")) && state.engine.explain(&wid("w1")).is_some()
             {
                 return event;

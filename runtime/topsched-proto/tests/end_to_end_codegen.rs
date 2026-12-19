@@ -1510,7 +1510,10 @@ async fn every_rpc_of_both_services_goes_from_a_generated_client_to_a_generated_
 
     // --- SchedulerService.WatchDecisions: all, then one workload's.
     let stream = scheduler
-        .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+        .watch_decisions(v1::WatchDecisionsRequest {
+            workload_id: None,
+            from_cycle: None,
+        })
         .await
         .unwrap()
         .into_inner();
@@ -1531,6 +1534,7 @@ async fn every_rpc_of_both_services_goes_from_a_generated_client_to_a_generated_
     let stream = scheduler
         .watch_decisions(v1::WatchDecisionsRequest {
             workload_id: Some("train-b".to_owned()),
+            from_cycle: None,
         })
         .await
         .unwrap()
@@ -1930,6 +1934,7 @@ async fn a_stream_that_fails_delivers_what_came_before_and_then_the_status() {
     let stream = scheduler
         .watch_decisions(v1::WatchDecisionsRequest {
             workload_id: Some("nobody".to_owned()),
+            from_cycle: None,
         })
         .await
         .unwrap()
@@ -1952,7 +1957,10 @@ async fn a_stream_that_fails_delivers_what_came_before_and_then_the_status() {
 
     // And a stream can be left before its end.
     let mut stream = scheduler
-        .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+        .watch_decisions(v1::WatchDecisionsRequest {
+            workload_id: None,
+            from_cycle: None,
+        })
         .await
         .unwrap()
         .into_inner();
@@ -2443,6 +2451,7 @@ async fn the_generated_clients_connect_to_the_generated_servers_over_tcp() {
     let stream = scheduler
         .watch_decisions(v1::WatchDecisionsRequest {
             workload_id: Some("nobody".to_owned()),
+            from_cycle: None,
         })
         .await
         .unwrap()

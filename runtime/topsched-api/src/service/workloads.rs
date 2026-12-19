@@ -44,8 +44,8 @@ use topsched_model::ids::{
 };
 use topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
 use topsched_model::workload::{Workload, WorkloadKind};
-use topsched_proto::convert::workload_from_submission;
-use topsched_proto::v1;
+use topsched_proto::convert::{list, workload_from_submission};
+use topsched_proto::{v1, ConvertError, ConvertResult, ConvertResultExt};
 
 use super::{existing_record, pager, read_record, Caller};
 use crate::auth::Operation;
@@ -91,8 +91,14 @@ impl PageFilter<WorkloadRecord> for WorkloadMatcher<'_> {
     fn matches(&self, record: &WorkloadRecord) -> bool {
         let filters = self.filters;
         let spec = &record.spec;
-        if filters.queue.as_ref().is_some_and(|queue| spec.queue() != queue)
-            || filters.tenant.as_ref().is_some_and(|tenant| spec.tenant() != tenant)
+        if filters
+            .queue
+            .as_ref()
+            .is_some_and(|queue| spec.queue() != queue)
+            || filters
+                .tenant
+                .as_ref()
+                .is_some_and(|tenant| spec.tenant() != tenant)
         {
             return false;
         }
@@ -360,9 +366,11 @@ impl WorkloadService {
         caller.authorize(Operation::PreviewPlacement, None)?;
         let view = self.state.view();
         let request_id = caller.request_id.clone();
-        tokio::task::spawn_blocking(move || preview_on(view.mirror(), &workload, request_id.as_str()))
-            .await
-            .map_err(|error| ApiError::internal(&error, caller.rid()))?
+        tokio::task::spawn_blocking(move || {
+            preview_on(view.mirror(), &workload, request_id.as_str())
+        })
+        .await
+        .map_err(|error| ApiError::internal(&error, caller.rid()))?
     }
 
     /// The latest committed decision about workload `id`; none if the
@@ -454,9 +462,9 @@ pub fn preview_on(
                 }
             }
             if candidates.is_empty() {
-                return Ok(PreviewResult::pending(ReasonTrail::from(vec![Reason::new(
-                    ReasonCode::InsufficientCapacity,
-                )])));
+                return Ok(PreviewResult::pending(ReasonTrail::from(vec![
+                    Reason::new(ReasonCode::InsufficientCapacity),
+                ])));
             }
             let (scope, score) = summary(&topology, &candidates);
             let mut ranks = Vec::new();
@@ -503,4 +511,29 @@ fn summary(topology: &Topology, candidates: &[Candidate]) -> (Option<DomainId>, 
         score.total = score.total.saturating_add(candidate.score().total);
     }
     (scope, score)
+}
+
+impl TryFrom<v1::PreviewPlacementResponse> for PreviewResult {
+    type Error = ConvertError;
+
+    /// # Errors
+    ///
+    /// At the field that does not convert.
+    fn try_from(preview: v1::PreviewPlacementResponse) -> ConvertResult<Self> {
+        Ok(Self {
+            placeable: preview.placeable,
+            ranks: list(preview.ranks, "ranks", RankAssignment::try_from)?,
+            spares: preview.spares.into_iter().map(GpuId::new).collect(),
+            score: preview
+                .score
+                .map(ScoreBreakdown::try_from)
+                .transpose()
+                .at("score")?,
+            scope: preview.scope_domain_id.map(DomainId::new),
+            reasons: match preview.reasons {
+                Some(trail) => ReasonTrail::try_from(trail).at("reasons")?,
+                None => ReasonTrail::default(),
+            },
+        })
+    }
 }

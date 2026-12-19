@@ -778,3 +778,4 @@ rpc	.topsched.v1.SchedulerService.GetQueueStatus	.topsched.v1.GetQueueStatusRequ
 rpc	.topsched.v1.SchedulerService.GetClusterStatus	.topsched.v1.GetClusterStatusRequest	.topsched.v1.GetClusterStatusResponse	unary
 rpc	.topsched.v1.SchedulerService.WatchNotices	.topsched.v1.WatchNoticesRequest	.topsched.v1.WatchNoticesResponse	server-streaming
 rpc	.topsched.v1.SchedulerService.WatchDecisions	.topsched.v1.WatchDecisionsRequest	.topsched.v1.WatchDecisionsResponse	server-streaming
+field	.topsched.v1.WatchDecisionsRequest.from_cycle	2	optional	uint64	-

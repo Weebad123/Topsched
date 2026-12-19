@@ -7,9 +7,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{
-    admin, caller, inference, job, training, user, viewer, Harness, NOW,
-};
+use common::{admin, caller, inference, job, training, user, viewer, Harness, NOW};
 use topsched_api::convert::WorkloadPhase;
 use topsched_api::pagination::PageRequest;
 use topsched_api::service::{Fault, PreviewResult, WorkloadFilters};
@@ -17,15 +15,13 @@ use topsched_api::topsched_engine::topsched_core::cycle::decisions::DecisionKind
 use topsched_api::topsched_engine::topsched_store::KvStore;
 use topsched_api::topsched_engine::{MirrorView, WorkloadStatus};
 use topsched_api::topsched_model::allocation::Allocation;
-use topsched_api::topsched_model::gpu::GpuModel;
-use topsched_api::topsched_model::health::{HealthState, Placeability};
-use topsched_api::topsched_model::ids::{GpuId, NodeId, Timestamp, WorkloadId};
 use topsched_api::topsched_model::constraints::{
     Constraints, GpuSelector, Preferences, SparePolicy,
 };
-use topsched_api::topsched_model::workload::{
-    LifecyclePolicy, RoleSet, Workload, WorkloadKind,
-};
+use topsched_api::topsched_model::gpu::GpuModel;
+use topsched_api::topsched_model::health::{HealthState, Placeability};
+use topsched_api::topsched_model::ids::{GpuId, NodeId, Timestamp, WorkloadId};
+use topsched_api::topsched_model::workload::{LifecyclePolicy, RoleSet, Workload, WorkloadKind};
 use topsched_api::{ApiError, Role};
 
 fn wid(name: &str) -> WorkloadId {
@@ -69,7 +65,10 @@ fn assert_safe(view: &MirrorView, preview: &PreviewResult, workload: &Workload) 
     let inside: BTreeSet<GpuId> = view.topology.gpus_in(scope).iter().copied().collect();
     assert!(rank_gpus.is_subset(&inside), "ranks outside the scope");
     let score = preview.score.as_ref().expect("a score");
-    assert_eq!(score.total, score.terms.values().copied().sum::<u64>().max(score.total));
+    assert_eq!(
+        score.total,
+        score.terms.values().copied().sum::<u64>().max(score.total)
+    );
 }
 
 /// No GPU is held by two allocations, and the claims agree.
@@ -80,7 +79,11 @@ fn assert_disjoint(view: &MirrorView) {
             assert!(seen.insert(gpu), "GPU {gpu} is held twice");
         }
     }
-    assert!(view.claim_mismatches().is_empty(), "{:?}", view.claim_mismatches());
+    assert!(
+        view.claim_mismatches().is_empty(),
+        "{:?}",
+        view.claim_mismatches()
+    );
 }
 
 /// Previews `workload`, checks the preview is safe, submits it, lets
@@ -103,13 +106,25 @@ async fn preview_then_place(h: &Harness, workload: Workload) -> Allocation {
     })
     .await;
     let placed = allocation_of(&h.handle.mirror_view(), &id).unwrap();
-    assert_eq!(placed.ranks(), preview.ranks.as_slice(), "{id}: ranks differ from the preview");
-    assert_eq!(placed.spares(), preview.spares.as_slice(), "{id}: spares differ");
+    assert_eq!(
+        placed.ranks(),
+        preview.ranks.as_slice(),
+        "{id}: ranks differ from the preview"
+    );
+    assert_eq!(
+        placed.spares(),
+        preview.spares.as_slice(),
+        "{id}: spares differ"
+    );
     // The decision records the scope and score the preview showed.
     let decision = h.handle.explain(&id).expect("a decision");
     assert_eq!(decision.kind, DecisionKind::Placed);
     assert_eq!(decision.scope, preview.scope, "{id}: scope differs");
-    assert_eq!(decision.score.as_ref(), preview.score.as_ref(), "{id}: score differs");
+    assert_eq!(
+        decision.score.as_ref(),
+        preview.score.as_ref(),
+        "{id}: score differs"
+    );
     assert_disjoint(&h.handle.mirror_view());
     placed
 }
@@ -181,7 +196,10 @@ async fn a_preview_avoids_gpus_that_are_down_and_so_does_the_cycle() {
     for workload in [training("t1", 2, 8), job("j1", 6)] {
         let placed = preview_then_place(&h, workload).await;
         let taken: BTreeSet<GpuId> = placed.gpus().into_iter().collect();
-        assert!(taken.is_disjoint(&down), "placed on a GPU that is down: {taken:?}");
+        assert!(
+            taken.is_disjoint(&down),
+            "placed on a GPU that is down: {taken:?}"
+        );
     }
     h.stop().await;
 }
@@ -217,11 +235,7 @@ async fn a_preview_changes_nothing_and_answers_the_same_every_time() {
     for gpu in previews[0].gpus() {
         assert!(after.snapshot.occupancy(gpu).is_free());
     }
-    assert!(h
-        .services
-        .workloads
-        .get(&viewer(), &wid("probe"))
-        .is_err());
+    assert!(h.services.workloads.get(&viewer(), &wid("probe")).is_err());
     h.stop().await;
 }
 
@@ -242,7 +256,12 @@ async fn what_cannot_fit_previews_unplaceable_and_waits() {
     preview_then_place(&h, training("fill-b", 2, 8)).await;
     h.settle().await;
     let one = job("one-more", 1);
-    let preview = h.services.workloads.preview(&viewer(), one.clone()).await.unwrap();
+    let preview = h
+        .services
+        .workloads
+        .preview(&viewer(), one.clone())
+        .await
+        .unwrap();
     assert!(!preview.placeable, "{preview:?}");
     assert!(!preview.reasons.is_empty());
     h.services.workloads.submit(&user(), one).unwrap();
@@ -300,7 +319,10 @@ async fn a_workload_that_cannot_be_planned_is_an_invalid_argument() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_submission_is_stamped_with_the_engines_clock() {
     let h = Harness::start("node-a");
-    h.clock.advance(topsched_api::topsched_model::ids::DurationMs::from_millis(4_321));
+    h.clock
+        .advance(topsched_api::topsched_model::ids::DurationMs::from_millis(
+            4_321,
+        ));
     let now = h.state.now();
     let mut workload = job("w1", 2);
     // Whatever the client says, the server's clock decides.
@@ -367,7 +389,10 @@ async fn submissions_the_cluster_refuses_say_why() {
     // A stopping engine takes nothing.
     h.handle.shutdown().await;
     let result = service.submit(&user(), job("late", 1));
-    assert!(matches!(result, Err(ApiError::Unavailable { .. })), "{result:?}");
+    assert!(
+        matches!(result, Err(ApiError::Unavailable { .. })),
+        "{result:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -407,7 +432,9 @@ async fn listings_filter_by_queue_tenant_and_phase_and_page_consistently() {
     h.lead().await;
     let service = &h.services.workloads;
     for n in 0..12 {
-        service.submit(&user(), job(&format!("w{n:02}"), 1)).unwrap();
+        service
+            .submit(&user(), job(&format!("w{n:02}"), 1))
+            .unwrap();
     }
     // Two of them placed and running, the rest waiting.
     let state = h.state.clone();
@@ -423,16 +450,30 @@ async fn listings_filter_by_queue_tenant_and_phase_and_page_consistently() {
         let mut ids = Vec::new();
         loop {
             let page = service
-                .list(&viewer(), filters, &PageRequest { page_size: size, token: token.clone() })
+                .list(
+                    &viewer(),
+                    filters,
+                    &PageRequest {
+                        page_size: size,
+                        token: token.clone(),
+                    },
+                )
                 .unwrap();
-            ids.extend(page.items.iter().map(|(record, _)| record.spec.id().to_string()));
+            ids.extend(
+                page.items
+                    .iter()
+                    .map(|(record, _)| record.spec.id().to_string()),
+            );
             token = page.next_token;
             if token.is_none() {
                 return ids;
             }
         }
     };
-    let everything: Vec<String> = (0..12).map(|n| format!("w{n:02}")).chain(["late".to_owned()]).collect();
+    let everything: Vec<String> = (0..12)
+        .map(|n| format!("w{n:02}"))
+        .chain(["late".to_owned()])
+        .collect();
     let mut sorted = everything.clone();
     sorted.sort();
     for size in [1, 5, 13, 100] {
@@ -476,7 +517,11 @@ async fn listings_filter_by_queue_tenant_and_phase_and_page_consistently() {
     assert!(matches!(&result, Err(ApiError::InvalidArgument { path, .. }) if path == "page_token"));
     // Phases in any order are the same filters.
     service
-        .list(&viewer(), &running, &PageRequest::after(2, first.next_token.unwrap()))
+        .list(
+            &viewer(),
+            &running,
+            &PageRequest::after(2, first.next_token.unwrap()),
+        )
         .unwrap();
     h.stop().await;
 }
@@ -510,9 +555,10 @@ async fn a_withdrawal_is_a_signal_and_the_workload_ends_withdrawn() {
 
     service.withdraw(&user(), &wid("big")).unwrap();
     let state = h.state.clone();
-    h.drive_until("big has ended", || {
-        matches!(state.view().records.get(&wid("big")), Some((record, _)) if !record.is_live())
-    })
+    h.drive_until(
+        "big has ended",
+        || matches!(state.view().records.get(&wid("big")), Some((record, _)) if !record.is_live()),
+    )
     .await;
     let (record, revision) = service.get(&viewer(), &wid("big")).unwrap();
     assert_eq!(
@@ -527,7 +573,9 @@ async fn a_withdrawal_is_a_signal_and_the_workload_ends_withdrawn() {
         phases: BTreeSet::from([WorkloadPhase::Withdrawn]),
         ..WorkloadFilters::default()
     };
-    let page = service.list(&viewer(), &filters, &PageRequest::first()).unwrap();
+    let page = service
+        .list(&viewer(), &filters, &PageRequest::first())
+        .unwrap();
     assert_eq!(page.items.len(), 1);
     h.stop().await;
 }
@@ -540,7 +588,9 @@ async fn only_running_inference_is_resized_and_within_its_bounds() {
     let placed = preview_then_place(&h, inference("serve", 2, 2, 1, 4)).await;
     assert_eq!(placed.ranks().len(), 4);
     preview_then_place(&h, training("train", 1, 4)).await;
-    service.submit(&user(), inference("waiting", 64, 1, 1, 64)).unwrap();
+    service
+        .submit(&user(), inference("waiting", 64, 1, 1, 64))
+        .unwrap();
     h.settle().await;
 
     assert!(matches!(

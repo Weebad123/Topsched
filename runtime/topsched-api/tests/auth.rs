@@ -68,7 +68,10 @@ fn roles_are_spelt_in_lower_case() {
     }
     for bad in ["Admin", "ADMIN", "root", "", " admin", "admin "] {
         assert!(bad.parse::<Role>().is_err(), "{bad:?}");
-        assert!(serde_json::from_value::<Role>(json!(bad)).is_err(), "{bad:?}");
+        assert!(
+            serde_json::from_value::<Role>(json!(bad)).is_err(),
+            "{bad:?}"
+        );
     }
 }
 
@@ -479,7 +482,11 @@ fn an_admin_may_do_everything() {
     let admin = principal(Role::Admin, None);
     for operation in Operation::ALL {
         for tenant in [None, Some(&tenant_id("acme"))] {
-            assert_eq!(authorize(&admin, operation, tenant), Ok(()), "{operation:?}");
+            assert_eq!(
+                authorize(&admin, operation, tenant),
+                Ok(()),
+                "{operation:?}"
+            );
         }
     }
 }
@@ -555,7 +562,11 @@ fn a_tenant_list_never_adds_anything() {
     // the role's, with or without a tenant named.
     for operation in SCHEDULER_READS.into_iter().chain([Operation::Metrics]) {
         for tenant in [None, Some(&acme), Some(&tenant_id("initech"))] {
-            assert_eq!(authorize(&viewer, operation, tenant), Ok(()), "{operation:?}");
+            assert_eq!(
+                authorize(&viewer, operation, tenant),
+                Ok(()),
+                "{operation:?}"
+            );
             assert_eq!(authorize(&user, operation, tenant), Ok(()), "{operation:?}");
         }
     }
@@ -596,22 +607,52 @@ fn tokens_end_to_end_from_the_header_to_the_verdict() {
         required: Role::Admin,
     });
 
-    assert_eq!(verdict(VIEWER_TOKEN, Operation::ListWorkloads, None), Ok(()));
-    assert_eq!(verdict(VIEWER_TOKEN, Operation::SubmitWorkload, Some(&acme)), user);
+    assert_eq!(
+        verdict(VIEWER_TOKEN, Operation::ListWorkloads, None),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(VIEWER_TOKEN, Operation::SubmitWorkload, Some(&acme)),
+        user
+    );
     assert_eq!(verdict(VIEWER_TOKEN, Operation::TriggerCycle, None), admin);
 
-    assert_eq!(verdict(USER_TOKEN, Operation::SubmitWorkload, Some(&acme)), Ok(()));
-    assert_eq!(verdict(USER_TOKEN, Operation::SubmitWorkload, Some(&globex)), Ok(()));
+    assert_eq!(
+        verdict(USER_TOKEN, Operation::SubmitWorkload, Some(&acme)),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(USER_TOKEN, Operation::SubmitWorkload, Some(&globex)),
+        Ok(())
+    );
     assert_eq!(verdict(USER_TOKEN, Operation::InjectFault, None), admin);
 
-    assert_eq!(verdict(ACME_USER_TOKEN, Operation::ResizeWorkload, Some(&acme)), Ok(()));
-    assert_eq!(verdict(ACME_USER_TOKEN, Operation::ResizeWorkload, Some(&globex)), user);
-    assert_eq!(verdict(ACME_USER_TOKEN, Operation::WithdrawWorkload, None), user);
-    assert_eq!(verdict(ACME_USER_TOKEN, Operation::GetClusterStatus, None), Ok(()));
-    assert_eq!(verdict(ACME_USER_TOKEN, Operation::SetHealth, Some(&acme)), admin);
+    assert_eq!(
+        verdict(ACME_USER_TOKEN, Operation::ResizeWorkload, Some(&acme)),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(ACME_USER_TOKEN, Operation::ResizeWorkload, Some(&globex)),
+        user
+    );
+    assert_eq!(
+        verdict(ACME_USER_TOKEN, Operation::WithdrawWorkload, None),
+        user
+    );
+    assert_eq!(
+        verdict(ACME_USER_TOKEN, Operation::GetClusterStatus, None),
+        Ok(())
+    );
+    assert_eq!(
+        verdict(ACME_USER_TOKEN, Operation::SetHealth, Some(&acme)),
+        admin
+    );
 
     assert_eq!(verdict(ADMIN_TOKEN, Operation::SetPolicy, None), Ok(()));
-    assert_eq!(verdict(ADMIN_TOKEN, Operation::SubmitWorkload, Some(&globex)), Ok(()));
+    assert_eq!(
+        verdict(ADMIN_TOKEN, Operation::SubmitWorkload, Some(&globex)),
+        Ok(())
+    );
 
     // No token: not a matter of roles at all.
     assert_eq!(
@@ -671,8 +712,11 @@ async fn text_of(response: Response<Body>) -> String {
 async fn a_request_with_a_good_token_goes_on_with_its_principal() {
     for transport in [Transport::Rest, Transport::Grpc] {
         let layer = layer(&tokens(), transport);
-        let (response, seen) =
-            send(&layer, request("/v1/workloads", &[&bearer(ACME_USER_TOKEN)])).await;
+        let (response, seen) = send(
+            &layer,
+            request("/v1/workloads", &[&bearer(ACME_USER_TOKEN)]),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(text_of(response).await, "inside");
         let seen = seen.lock().unwrap();
@@ -773,7 +817,12 @@ async fn grpc_refuses_a_missing_or_bad_token_with_an_unauthenticated_status() {
 async fn a_refusal_does_not_say_what_was_wrong_with_the_token() {
     let layer = layer(&tokens(), Transport::Rest);
     let mut bodies = BTreeSet::new();
-    for headers in [vec![], vec!["Bearer wrong"], vec!["Basic abc"], vec!["Bearer"]] {
+    for headers in [
+        vec![],
+        vec!["Bearer wrong"],
+        vec!["Basic abc"],
+        vec!["Bearer"],
+    ] {
         let (response, _) = send(&layer, request("/v1/policy", &headers)).await;
         let mut body: Value = serde_json::from_str(&text_of(response).await).unwrap();
         body.as_object_mut().unwrap().remove("request_id");
@@ -785,7 +834,13 @@ async fn a_refusal_does_not_say_what_was_wrong_with_the_token() {
 #[tokio::test]
 async fn every_path_is_authenticated_unless_it_is_let_through_by_name() {
     let strict = layer(&tokens(), Transport::Rest);
-    for path in ["/", "/healthz", "/metrics", "/v1/workloads", "/anything/else"] {
+    for path in [
+        "/",
+        "/healthz",
+        "/metrics",
+        "/v1/workloads",
+        "/anything/else",
+    ] {
         let (response, seen) = send(&strict, request(path, &[])).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
         assert!(seen.lock().unwrap().is_empty());
@@ -802,8 +857,15 @@ async fn every_path_is_authenticated_unless_it_is_let_through_by_name() {
         assert!(seen[0].1.is_some(), "the request still has an ID");
     }
     // With a good one: as whoever it is.
-    let (_, seen) = send(&open, request("/healthz?verbose=1", &[&bearer(VIEWER_TOKEN)])).await;
-    assert_eq!(seen.lock().unwrap()[0].0.as_ref().unwrap().role, Role::Viewer);
+    let (_, seen) = send(
+        &open,
+        request("/healthz?verbose=1", &[&bearer(VIEWER_TOKEN)]),
+    )
+    .await;
+    assert_eq!(
+        seen.lock().unwrap()[0].0.as_ref().unwrap().role,
+        Role::Viewer
+    );
 
     // Only that path, exactly; everything else is as before.
     for path in [
@@ -962,7 +1024,10 @@ async fn the_layer_works_in_front_of_an_axum_router() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["code"], "PERMISSION_DENIED");
     assert!(body["message"].as_str().unwrap().contains("admin"));
-    assert_eq!(call("/policy", Some(VIEWER_TOKEN)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        call("/policy", Some(VIEWER_TOKEN)).await.0,
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         call("/policy", Some(ADMIN_TOKEN)).await,
         (StatusCode::OK, "set".into())

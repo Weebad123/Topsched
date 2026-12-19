@@ -406,13 +406,11 @@ impl ApiConfig {
                 _ => return Err(ConfigError(format!("{name}: names no field"))),
             }
         }
-        next.engine
-            .apply_env(engine)
-            .map_err(|error| match error {
-                // The engine names the variable; nothing to add.
-                EngineError::Config(why) => ConfigError(why),
-                other => ConfigError(other.to_string()),
-            })?;
+        next.engine.apply_env(engine).map_err(|error| match error {
+            // The engine names the variable; nothing to add.
+            EngineError::Config(why) => ConfigError(why),
+            other => ConfigError(other.to_string()),
+        })?;
         *self = next;
         Ok(())
     }
@@ -424,9 +422,15 @@ impl ApiConfig {
     ///
     /// [`ConfigError`] naming the first field that breaks a rule.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        for (field, addr) in [("grpc_addr", &self.grpc_addr), ("http_addr", &self.http_addr)] {
+        for (field, addr) in [
+            ("grpc_addr", &self.grpc_addr),
+            ("http_addr", &self.http_addr),
+        ] {
             addr.parse::<SocketAddr>().map_err(|error| {
-                ConfigError::field(field, format_args!("{addr:?} is not a socket address: {error}"))
+                ConfigError::field(
+                    field,
+                    format_args!("{addr:?} is not a socket address: {error}"),
+                )
             })?;
         }
 
@@ -473,13 +477,19 @@ impl ApiConfig {
         let limits = &self.limits;
         let sizes = [
             ("limits.max_request_bytes", limits.max_request_bytes as u128),
-            ("limits.request_timeout_ms", u128::from(limits.request_timeout_ms)),
+            (
+                "limits.request_timeout_ms",
+                u128::from(limits.request_timeout_ms),
+            ),
             (
                 "limits.max_concurrent_requests",
                 limits.max_concurrent_requests as u128,
             ),
             ("limits.stream_buffer", limits.stream_buffer as u128),
-            ("limits.default_page_size", u128::from(limits.default_page_size)),
+            (
+                "limits.default_page_size",
+                u128::from(limits.default_page_size),
+            ),
             ("limits.max_page_size", u128::from(limits.max_page_size)),
         ];
         for (field, value) in sizes {

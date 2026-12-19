@@ -154,7 +154,8 @@ fn contract() -> Vec<Row> {
             http: 403,
             name: "PERMISSION_DENIED",
             text: "permission denied: requires the admin role and access to the tenant concerned",
-            message: "permission denied: requires the admin role and access to the tenant concerned",
+            message:
+                "permission denied: requires the admin role and access to the tenant concerned",
             field_path: None,
         },
         Row {
@@ -232,7 +233,10 @@ fn the_contract_lists_every_variant_in_its_order() {
         ]
     );
     let http: Vec<u16> = rows.iter().map(|row| row.http).collect();
-    assert_eq!(http, [400, 404, 409, 412, 503, 409, 401, 403, 429, 503, 500]);
+    assert_eq!(
+        http,
+        [400, 404, 409, 412, 503, 409, 401, 403, 429, 503, 500]
+    );
     // No two rows are of one variant: eleven variants, eleven names.
     let mut names: Vec<&str> = rows.iter().map(|row| row.name).collect();
     names.sort_unstable();
@@ -335,7 +339,10 @@ async fn every_variant_becomes_its_http_response() {
         // Nothing else.
         let allowed = ["code", "message", "field_path", "reasons", "request_id"];
         for key in object.keys() {
-            assert!(allowed.contains(&key.as_str()), "unexpected {key} in {body}");
+            assert!(
+                allowed.contains(&key.as_str()),
+                "unexpected {key} in {body}"
+            );
         }
 
         // Only a 401 asks for credentials.
@@ -672,12 +679,7 @@ fn a_model_error_is_an_invalid_argument_or_a_failed_precondition() {
             },
             "",
         ),
-        (
-            ModelError::Inconsistent {
-                reason: "x".into(),
-            },
-            "",
-        ),
+        (ModelError::Inconsistent { reason: "x".into() }, ""),
     ];
     for (source, path) in invalid {
         let text = source.to_string();
@@ -705,8 +707,16 @@ fn a_model_error_is_an_invalid_argument_or_a_failed_precondition() {
 /// Every store error, the gRPC code and the HTTP status it ends as.
 fn store_cases() -> Vec<(StoreError, Code, u16)> {
     vec![
-        (StoreError::KeyInvalid("empty".into()), Code::InvalidArgument, 400),
-        (StoreError::InvalidArgument("x".into()), Code::InvalidArgument, 400),
+        (
+            StoreError::KeyInvalid("empty".into()),
+            Code::InvalidArgument,
+            400,
+        ),
+        (
+            StoreError::InvalidArgument("x".into()),
+            Code::InvalidArgument,
+            400,
+        ),
         (
             StoreError::ValueTooLarge { size: 9, max: 8 },
             Code::ResourceExhausted,
@@ -739,7 +749,11 @@ fn store_cases() -> Vec<(StoreError, Code, u16)> {
             412,
         ),
         (StoreError::WatchClosed, Code::Unavailable, 503),
-        (StoreError::LeaseNotFound(LeaseId::new(7)), Code::Internal, 500),
+        (
+            StoreError::LeaseNotFound(LeaseId::new(7)),
+            Code::Internal,
+            500,
+        ),
         (StoreError::Codec("bad".into()), Code::Internal, 500),
         (StoreError::Backend("disk".into()), Code::Internal, 500),
     ]
@@ -792,7 +806,10 @@ fn every_engine_error_has_its_place() {
         ApiError::unavailable("the engine is shutting down")
     );
     assert_eq!(
-        ApiError::from_engine(EngineError::Refused("workload w1 already exists".into()), RID),
+        ApiError::from_engine(
+            EngineError::Refused("workload w1 already exists".into()),
+            RID
+        ),
         ApiError::failed_precondition("workload w1 already exists")
     );
     assert_eq!(
@@ -802,9 +819,8 @@ fn every_engine_error_has_its_place() {
 
     // A broken mirror is the server's to mend: unavailable, the
     // account of it in the log alone.
-    let (error, log) = logged(|| {
-        ApiError::from_engine(EngineError::Mirror("revision 12 compacted".into()), RID)
-    });
+    let (error, log) =
+        logged(|| ApiError::from_engine(EngineError::Mirror("revision 12 compacted".into()), RID));
     assert_eq!(
         error,
         ApiError::unavailable("the scheduler's state is being reloaded")

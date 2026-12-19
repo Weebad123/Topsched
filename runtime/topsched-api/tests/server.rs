@@ -517,7 +517,10 @@ async fn streams_are_told_the_server_is_going_and_where_to_resume() {
         );
         grpc_decisions.push(
             client
-                .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+                .watch_decisions(v1::WatchDecisionsRequest {
+                    workload_id: None,
+                    from_cycle: None,
+                })
                 .await
                 .unwrap()
                 .into_inner(),

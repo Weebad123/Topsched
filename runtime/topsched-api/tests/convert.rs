@@ -17,9 +17,7 @@ use topsched_api::topsched_engine::topsched_core::admission::{
 use topsched_api::topsched_engine::topsched_core::cycle::decisions::DecisionKind;
 use topsched_api::topsched_engine::topsched_core::prelude::{DecisionRecord, Topology};
 use topsched_api::topsched_engine::topsched_core::topology::loader::from_spec;
-use topsched_api::topsched_engine::{
-    EngineStatus, TriggerReason, WorkloadRecord, WorkloadStatus,
-};
+use topsched_api::topsched_engine::{EngineStatus, TriggerReason, WorkloadRecord, WorkloadStatus};
 use topsched_api::topsched_model::gpu::GpuModel;
 use topsched_api::topsched_model::ids::{AllocationId, DomainId, Revision, Timestamp};
 use topsched_api::topsched_model::reasons::{Reason, ReasonCode, ReasonTrail};
@@ -65,7 +63,12 @@ fn decision(kind: DecisionKind, reasons: Vec<Reason>) -> DecisionRecord {
 
 /// A record in each stored status, the pending and running ones with
 /// waits and attempts that differ from the defaults.
-fn records() -> (WorkloadRecord, WorkloadRecord, WorkloadRecord, WorkloadRecord) {
+fn records() -> (
+    WorkloadRecord,
+    WorkloadRecord,
+    WorkloadRecord,
+    WorkloadRecord,
+) {
     let spec = job("w1", 4);
     let submitted = WorkloadRecord::submitted(spec.clone());
 
@@ -112,11 +115,31 @@ fn status(message: &v1::WorkloadView) -> &v1::WorkloadStatus {
 #[test]
 fn phases_map_one_to_one_onto_the_schemas() {
     let expected = [
-        (WorkloadPhase::Pending, v1::WorkloadPhase::Pending, "pending"),
-        (WorkloadPhase::Running, v1::WorkloadPhase::Running, "running"),
-        (WorkloadPhase::Finished, v1::WorkloadPhase::Finished, "finished"),
-        (WorkloadPhase::Withdrawn, v1::WorkloadPhase::Withdrawn, "withdrawn"),
-        (WorkloadPhase::Rejected, v1::WorkloadPhase::Rejected, "rejected"),
+        (
+            WorkloadPhase::Pending,
+            v1::WorkloadPhase::Pending,
+            "pending",
+        ),
+        (
+            WorkloadPhase::Running,
+            v1::WorkloadPhase::Running,
+            "running",
+        ),
+        (
+            WorkloadPhase::Finished,
+            v1::WorkloadPhase::Finished,
+            "finished",
+        ),
+        (
+            WorkloadPhase::Withdrawn,
+            v1::WorkloadPhase::Withdrawn,
+            "withdrawn",
+        ),
+        (
+            WorkloadPhase::Rejected,
+            v1::WorkloadPhase::Rejected,
+            "rejected",
+        ),
     ];
     assert_eq!(WorkloadPhase::ALL.len(), expected.len());
     for (phase, message, name) in expected {
@@ -124,11 +147,16 @@ fn phases_map_one_to_one_onto_the_schemas() {
         assert_eq!(WorkloadPhase::try_from(message), Ok(phase));
         assert_eq!(WorkloadPhase::from_i32(message as i32, "phase"), Ok(phase));
         assert_eq!(phase.to_string(), name);
-        assert_eq!(phase.has_ended(), !matches!(phase, WorkloadPhase::Pending | WorkloadPhase::Running));
+        assert_eq!(
+            phase.has_ended(),
+            !matches!(phase, WorkloadPhase::Pending | WorkloadPhase::Running)
+        );
     }
     assert_eq!(
         WorkloadPhase::try_from(v1::WorkloadPhase::Unspecified),
-        Err(ConvertError::Unspecified { path: String::new() })
+        Err(ConvertError::Unspecified {
+            path: String::new()
+        })
     );
     assert_eq!(
         WorkloadPhase::from_i32(0, "phases[1]"),
@@ -150,7 +178,10 @@ fn a_records_phase_is_its_status_and_for_an_ended_one_its_last_decision() {
     let (submitted, pending, running, ended) = records();
     let any = decision(DecisionKind::Placed, Vec::new());
     for latest in [None, Some(&any)] {
-        assert_eq!(WorkloadPhase::of(&submitted, latest), WorkloadPhase::Pending);
+        assert_eq!(
+            WorkloadPhase::of(&submitted, latest),
+            WorkloadPhase::Pending
+        );
         assert_eq!(WorkloadPhase::of(&pending, latest), WorkloadPhase::Pending);
         assert_eq!(WorkloadPhase::of(&running, latest), WorkloadPhase::Running);
     }
@@ -158,14 +189,21 @@ fn a_records_phase_is_its_status_and_for_an_ended_one_its_last_decision() {
         (Some(DecisionKind::Withdrawn), WorkloadPhase::Withdrawn),
         (Some(DecisionKind::Rejected), WorkloadPhase::Rejected),
         (Some(DecisionKind::Released), WorkloadPhase::Finished),
-        (Some(DecisionKind::LifecycleAdvanced), WorkloadPhase::Finished),
+        (
+            Some(DecisionKind::LifecycleAdvanced),
+            WorkloadPhase::Finished,
+        ),
         (Some(DecisionKind::Placed), WorkloadPhase::Finished),
         // Nothing known of why: it finished.
         (None, WorkloadPhase::Finished),
     ];
     for (kind, phase) in cases {
         let latest = kind.map(|kind| decision(kind, Vec::new()));
-        assert_eq!(WorkloadPhase::of(&ended, latest.as_ref()), phase, "{kind:?}");
+        assert_eq!(
+            WorkloadPhase::of(&ended, latest.as_ref()),
+            phase,
+            "{kind:?}"
+        );
     }
 }
 
@@ -374,7 +412,10 @@ fn statuses_that_contradict_their_phase_are_refused() {
         ),
         (
             |s| s.pending_since_ms = Some(1),
-            ConvertError::invalid("status.pending_since_ms", "set while the workload is running"),
+            ConvertError::invalid(
+                "status.pending_since_ms",
+                "set while the workload is running",
+            ),
         ),
         (
             |s| {
@@ -389,7 +430,10 @@ fn statuses_that_contradict_their_phase_are_refused() {
         ),
         (
             |s| s.rejected_reason = Some(v1::Reason::from(&Reason::new(ReasonCode::QuotaExceeded))),
-            ConvertError::invalid("status.rejected_reason", "set while the workload is running"),
+            ConvertError::invalid(
+                "status.rejected_reason",
+                "set while the workload is running",
+            ),
         ),
     ];
     for (change, expected) in cases {
@@ -400,14 +444,23 @@ fn statuses_that_contradict_their_phase_are_refused() {
     assert_eq!(error.path(), "status.allocation_id");
     let mut message = good.clone();
     message.spec = None;
-    assert_eq!(WorkloadView::try_from(message), Err(ConvertError::missing("spec")));
+    assert_eq!(
+        WorkloadView::try_from(message),
+        Err(ConvertError::missing("spec"))
+    );
     let mut message = good.clone();
     message.status = None;
-    assert_eq!(WorkloadView::try_from(message), Err(ConvertError::missing("status")));
+    assert_eq!(
+        WorkloadView::try_from(message),
+        Err(ConvertError::missing("status"))
+    );
     // An invalid spec is refused at its own path, under `spec`.
     let mut message = good;
     message.spec.as_mut().unwrap().id = "Bad Id".into();
-    assert_eq!(WorkloadView::try_from(message).unwrap_err().path(), "spec.id");
+    assert_eq!(
+        WorkloadView::try_from(message).unwrap_err().path(),
+        "spec.id"
+    );
 }
 
 #[test]
@@ -443,7 +496,10 @@ fn golden_topology_summary() {
     sorted.sort();
     assert_eq!(levels, sorted);
     // The same message as the proto crate's own summary of a topology.
-    assert_eq!(v1::TopologySummary::from(&summary), topology_summary(&topology));
+    assert_eq!(
+        v1::TopologySummary::from(&summary),
+        topology_summary(&topology)
+    );
 }
 
 #[test]
@@ -531,11 +587,8 @@ fn engine_status(leader: bool, epoch: Option<u64>, last: Option<u64>) -> EngineS
 fn golden_cluster_status() {
     let summary = TopologySummary::of(&topology());
     let free = BTreeMap::from([(H100, 24)]);
-    let message = cluster_status_response(
-        &engine_status(true, Some(3), Some(NOW)),
-        &summary,
-        &free,
-    );
+    let message =
+        cluster_status_response(&engine_status(true, Some(3), Some(NOW)), &summary, &free);
     assert_eq!(
         message,
         v1::GetClusterStatusResponse {

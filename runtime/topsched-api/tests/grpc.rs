@@ -1298,7 +1298,10 @@ async fn every_scheduler_rpc(client: &mut Scheduler) -> Vec<(&'static str, Resul
         (
             "WatchDecisions",
             client
-                .watch_decisions(v1::WatchDecisionsRequest { workload_id: None })
+                .watch_decisions(v1::WatchDecisionsRequest {
+                    workload_id: None,
+                    from_cycle: None,
+                })
                 .await
                 .map(|_| ()),
         ),
