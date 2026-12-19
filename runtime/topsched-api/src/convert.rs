@@ -36,6 +36,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize, Serializer};
+
 use topsched_engine::topsched_core::cycle::decisions::DecisionKind;
 use topsched_engine::topsched_core::prelude::{DecisionRecord, Topology};
 use topsched_engine::{EngineStatus, WorkloadRecord, WorkloadStatus};
@@ -52,7 +54,8 @@ use topsched_proto::{v1, ConvertError, ConvertResult, ConvertResultExt};
 // ---------------------------------------------------------------------
 
 /// Where a workload stands, in the five words of the API.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum WorkloadPhase {
     /// Waiting to be placed, or not yet seen by a cycle.
     Pending,
@@ -167,7 +170,7 @@ impl TryFrom<v1::WorkloadPhase> for WorkloadPhase {
 /// Built from a stored record by [`WorkloadStatusView::of`]; what each
 /// field holds in each phase is in the
 /// [module documentation](self#how-a-workloads-phase-is-read).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WorkloadStatusView {
     /// Its phase.
     pub phase: WorkloadPhase,
@@ -321,7 +324,7 @@ impl TryFrom<v1::WorkloadStatus> for WorkloadStatusView {
 }
 
 /// A workload and where it stands, read at a revision.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WorkloadView {
     /// What was asked for.
     pub spec: Workload,
@@ -387,7 +390,11 @@ fn count(n: usize) -> u32 {
 
 /// A topology at a glance: how much of everything it has, its domains
 /// level by level and its GPUs model by model.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// In JSON the two maps are lists, of `{ "level", "count" }` and of
+/// `{ "model", "count" }`: a GPU model is not always a string, and so
+/// cannot be the key of a JSON object.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct TopologySummary {
     /// Domains, at every level together.
     pub domain_count: u32,
@@ -402,8 +409,10 @@ pub struct TopologySummary {
     /// Links.
     pub link_count: u32,
     /// The domains of each level that has any, widest level first.
+    #[serde(serialize_with = "serialize_level_counts")]
     pub levels: BTreeMap<TopologyLevel, u32>,
     /// The GPUs of each model.
+    #[serde(serialize_with = "serialize_model_counts")]
     pub gpu_models: BTreeMap<GpuModel, u32>,
 }
 
@@ -502,6 +511,36 @@ fn ordered<K: Ord + Copy>(
     }
 }
 
+/// GPUs by model as JSON: a list of `{ "model", "count" }`, in the
+/// order models sort. For `#[serde(serialize_with)]`.
+///
+/// # Errors
+///
+/// Whatever the serializer gives.
+pub fn serialize_model_counts<S: Serializer>(
+    counts: &BTreeMap<GpuModel, u32>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Entry<'a> {
+        model: &'a GpuModel,
+        count: u32,
+    }
+    serializer.collect_seq(counts.iter().map(|(model, &count)| Entry { model, count }))
+}
+
+fn serialize_level_counts<S: Serializer>(
+    counts: &BTreeMap<TopologyLevel, u32>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Entry {
+        level: TopologyLevel,
+        count: u32,
+    }
+    serializer.collect_seq(counts.iter().map(|(&level, &count)| Entry { level, count }))
+}
+
 /// GPUs by model, as the schema lists them: in the order models sort.
 #[must_use]
 pub fn model_counts(counts: &BTreeMap<GpuModel, u32>) -> Vec<v1::GpuModelCount> {
@@ -553,7 +592,7 @@ pub fn model_counts_from(
 // ---------------------------------------------------------------------
 
 /// The scheduler and its cluster at a glance, as one server sees them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ClusterStatus {
     /// Whether the server leads.
     pub leader: bool,
@@ -567,7 +606,9 @@ pub struct ClusterStatus {
     pub pending: u32,
     /// Workloads running.
     pub running: u32,
-    /// The free GPUs of each model the cluster has.
+    /// The free GPUs of each model the cluster has. In JSON, a list of
+    /// `{ "model", "count" }`.
+    #[serde(serialize_with = "serialize_model_counts")]
     pub free_gpus: BTreeMap<GpuModel, u32>,
     /// The topology at a glance.
     pub topology: TopologySummary,

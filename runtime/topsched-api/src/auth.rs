@@ -505,7 +505,9 @@ pub enum Transport {
 /// transport's form of [`ApiError::Unauthenticated`], and the service
 /// inside never sees it. Either way the request is given a
 /// [`RequestId`], in its extensions and, where the layer answers
-/// itself, in the `x-request-id` header.
+/// itself, in the `x-request-id` header: the one a layer further out
+/// gave it, else the one its own `x-request-id` header names
+/// ([`RequestId::from_client`]), else one of the server's.
 ///
 /// The layer only establishes who calls. What they may do is for each
 /// handler to ask of [`authorize`].
@@ -607,7 +609,14 @@ where
         let request_id = match request.extensions().get::<RequestId>() {
             Some(id) => id.clone(),
             None => {
-                let id = layer.request_ids.next();
+                // The name the client gave it, if it is one the server
+                // accepts; one of the server's own otherwise.
+                let id = request
+                    .headers()
+                    .get(REQUEST_ID_HEADER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(RequestId::from_client)
+                    .unwrap_or_else(|| layer.request_ids.next());
                 request.extensions_mut().insert(id.clone());
                 id
             }

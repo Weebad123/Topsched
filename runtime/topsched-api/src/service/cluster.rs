@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Serialize;
+
 use topsched_engine::topsched_core::admission::aging::effective_priority;
 use topsched_engine::topsched_core::admission::fairshare::standing_bp;
 use topsched_engine::topsched_core::admission::ordering::OrderedQueues;
@@ -32,7 +34,7 @@ use crate::state::ApiState;
 pub const MAX_ORDER: usize = 1_000;
 
 /// What a queue holds of one GPU model, against its quota.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct QuotaUsage {
     /// The model.
     pub model: GpuModel,
@@ -45,7 +47,7 @@ pub struct QuotaUsage {
 }
 
 /// A waiting workload and its place in line.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct QueuedWorkload {
     /// The workload.
     pub workload: WorkloadId,
@@ -56,7 +58,7 @@ pub struct QueuedWorkload {
 }
 
 /// A queue at a glance.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct QueueStatus {
     /// Its workloads that wait, those no cycle has taken in yet
     /// included.
@@ -77,7 +79,7 @@ pub struct QueueStatus {
 }
 
 /// A domain, what is under it and what leaves it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DomainDetail {
     /// The domain.
     pub domain: Domain,
@@ -87,7 +89,9 @@ pub struct DomainDetail {
     pub gpus: Vec<Gpu>,
     /// The links with one end inside it and the other outside, by ID.
     pub uplinks: Vec<Link>,
-    /// Its free GPUs of each model it has.
+    /// Its free GPUs of each model it has. In JSON, a list of
+    /// `{ "model", "count" }`.
+    #[serde(serialize_with = "crate::convert::serialize_model_counts")]
     pub free: BTreeMap<GpuModel, u32>,
 }
 

@@ -14,17 +14,24 @@ topsched-engine = { path = "../topsched-engine" }
 # versions they are built against.
 topsched-proto = { path = "../topsched-proto" }
 topsched-model = { path = "../../core/topsched-model" }
-axum = { version = "0.8", default-features = false, features = ["json"] }
+# The REST transport: routing, JSON, Server-Sent Events and the server
+# itself.
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
+form_urlencoded = "1"
 http = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Request bodies: the path of the field at fault, and unknown fields
+# refused.
+serde_ignored = "0.1"
+serde_path_to_error = "0.1"
 sha2 = "0.10"
 # Token hashes are compared in constant time.
 subtle = "2"
 thiserror = "2"
 # Previews and store reads run on blocking threads; streams are fed by
 # tasks; requests have a timeout.
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
 toml = "1"
 pin-project-lite = "0.2"
 # Page tokens are postcard bytes.
@@ -41,8 +48,13 @@ futures-core = { version = "0.3", default-features = false }
 futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
+http-body = "1"
 http-body-util = "0.1"
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "time"] }
+# The server tests call it over real sockets.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "test-util", "time"] }
 # The gRPC tests serve on a loopback socket.
 tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }

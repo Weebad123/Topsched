@@ -45,6 +45,12 @@
 //! | The engine stops. | Its end, after everything sent. |
 //! | The stream falls more than `stream_buffer` events behind the feed. | [`ApiError::ResourceExhausted`] |
 //! | The feed itself fell behind the engine and lost events. | [`ApiError::Unavailable`] |
+//! | The server shuts down: [`EventStream::until`]. | [`ApiError::Unavailable`] |
+//!
+//! Whatever ended it, [`EventStream::resume_cycle`] says where to
+//! subscribe again so as to miss nothing: the cycle of the last event
+//! the stream got as far as. Events of that cycle it has seen come
+//! again; their IDs tell them apart.
 //!
 //! How far a stream is behind is counted in the events of the feed it
 //! has not been handed yet, shown to it or not. A stream that replays
@@ -86,7 +92,7 @@ use topsched_engine::topsched_core::prelude::{DecisionRecord, Notice};
 use topsched_engine::topsched_store::codec::{AnyCodec, Codec, SCHEMA_V1};
 use topsched_engine::topsched_store::keys::Key;
 use topsched_engine::topsched_store::KvStore;
-use topsched_engine::{NoticeId, WorkloadRecord};
+use topsched_engine::{NoticeId, Shutdown, WorkloadRecord};
 use topsched_model::allocation::Allocation;
 use topsched_model::ids::{AllocationId, ReservationId, TenantId, WorkloadId};
 use topsched_model::reservation::Reservation;
@@ -98,6 +104,9 @@ use crate::state::ApiState;
 
 /// The message of a replay from a cycle the feed no longer holds whole.
 pub const NOT_BUFFERED: &str = "requested cycle no longer buffered";
+
+/// The message a stream ends with when its server shuts down.
+pub const SHUTTING_DOWN: &str = "the server is shutting down; subscribe again";
 
 /// The most events the feeder takes in, or a stream takes out, at once.
 const BATCH: usize = 256;
@@ -353,10 +362,16 @@ impl<T: Clone + Send + Sync + 'static> Feed<T> {
             gaps: ring.gaps,
             changes: self.shared.version.subscribe(),
             shared: Arc::clone(&self.shared),
+            // With nothing asked for, what comes next is of the cycle of
+            // the last event sent, or a later one.
+            resume: from_cycle
+                .or_else(|| ring.events.back().map(|event| event.cycle))
+                .unwrap_or(ring.floor),
             pending: replay,
             from_cycle,
             tenants: None,
             only: None,
+            stop: None,
             done: false,
         })
     }
@@ -440,6 +455,11 @@ pub struct EventStream<T> {
     from_cycle: Option<u64>,
     tenants: Option<BTreeSet<TenantId>>,
     only: Option<Keep<T>>,
+    /// Ends the stream, with an error, when triggered.
+    stop: Option<Shutdown>,
+    /// The cycle of the last event the stream got as far as, shown or
+    /// not; before the first, the cycle it began at.
+    resume: u64,
     done: bool,
 }
 
@@ -469,6 +489,28 @@ impl<T: Send + Sync + 'static> EventStream<T> {
     pub fn visible_to(mut self, principal: &Principal) -> Self {
         self.tenants = principal.tenants.clone();
         self
+    }
+
+    /// The same stream, ended with [`ApiError::Unavailable`] as soon
+    /// as `stop` is triggered, whatever it still had to show: for a
+    /// server that shuts down.
+    #[must_use]
+    pub fn until(mut self, stop: Shutdown) -> Self {
+        self.stop = Some(stop);
+        self
+    }
+
+    /// The cycle to subscribe again from so as to miss nothing: that of
+    /// the last event the stream got as far as, or the one it began at
+    /// if it got to none. Events of that cycle the stream has shown
+    /// come again.
+    #[must_use]
+    pub fn resume_cycle(&self) -> u64 {
+        self.resume
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(Shutdown::is_triggered)
     }
 
     /// The same stream, showing only the events `keep` says to.
@@ -524,20 +566,33 @@ impl<T: Send + Sync + 'static> EventStream<T> {
     /// error the stream has ended.
     pub async fn next(&mut self) -> Option<Result<Arc<Event<T>>, ApiError>> {
         loop {
+            if self.done {
+                return None;
+            }
+            if self.stopped() {
+                self.done = true;
+                self.pending.clear();
+                return Some(Err(ApiError::unavailable(SHUTTING_DOWN)));
+            }
             while let Some(event) = self.pending.pop_front() {
+                self.resume = self.resume.max(event.cycle);
                 if self.shows(&event) {
                     return Some(Ok(event));
                 }
-            }
-            if self.done {
-                return None;
             }
             match self.refill() {
                 Ok(Refill::Took) => {}
                 Ok(Refill::Wait) => {
                     // A change between the look at the ring and this
                     // wait is not missed: the receiver has not seen it.
-                    if self.changes.changed().await.is_err() {
+                    let closed = match &self.stop {
+                        Some(stop) => tokio::select! {
+                            changed = self.changes.changed() => changed.is_err(),
+                            () = stop.wait() => false,
+                        },
+                        None => self.changes.changed().await.is_err(),
+                    };
+                    if closed {
                         self.done = true;
                     }
                 }
@@ -726,25 +781,31 @@ pub fn watch_notices(
     Ok(state
         .notices
         .subscribe(from_cycle)?
-        .visible_to(&caller.principal))
+        .visible_to(&caller.principal)
+        .until(state.lifecycle.streams_ended()))
 }
 
-/// The decisions that commit from now on, about `workload` or about
-/// anything, as far as `caller` may see them.
+/// The decisions that commit from now on, and with `from_cycle` the
+/// buffered ones of that cycle and later first, about `workload` or
+/// about anything, as far as `caller` may see them.
 ///
 /// # Errors
 ///
-/// [`ApiError::PermissionDenied`] below the Viewer role.
+/// * [`ApiError::PermissionDenied`] below the Viewer role.
+/// * [`ApiError::FailedPrecondition`], "requested cycle no longer
+///   buffered", as [`Feed::subscribe`].
 pub fn watch_decisions(
     state: &ApiState,
     caller: &Caller,
     workload: Option<WorkloadId>,
+    from_cycle: Option<u64>,
 ) -> Result<DecisionStream, ApiError> {
     caller.authorize(Operation::WatchDecisions, None)?;
     let stream = state
         .decisions
-        .subscribe(None)?
-        .visible_to(&caller.principal);
+        .subscribe(from_cycle)?
+        .visible_to(&caller.principal)
+        .until(state.lifecycle.streams_ended());
     Ok(match workload {
         Some(workload) => {
             stream.only(move |decision| decision.workload.as_ref() == Some(&workload))

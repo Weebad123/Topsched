@@ -23,6 +23,8 @@
 //! Quarantined or in repair, and half way otherwise; it holds since now,
 //! on the engine's clock.
 
+use serde::{Deserialize, Serialize};
+
 use topsched_engine::topsched_core::cycle::{PolicyConfig, PolicySet, Signal};
 use topsched_engine::topsched_core::prelude::Topology;
 use topsched_engine::topsched_core::topology::TopologySpec;
@@ -39,7 +41,11 @@ use crate::state::ApiState;
 
 /// A fault to inject, or a repair. See the
 /// [module documentation](self#faults).
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// In JSON the `kind` field says which: `gpu-fault`, `link-down`,
+/// `node-down`, `plane-down` or `repair-component`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Fault {
     /// A GPU goes to `state`, for `reason`.
     GpuFault {
@@ -48,6 +54,7 @@ pub enum Fault {
         /// The state it goes to.
         state: HealthState,
         /// Why, for people.
+        #[serde(default)]
         reason: String,
     },
     /// A link goes down.
@@ -110,7 +117,8 @@ impl Fault {
 }
 
 /// What a bootstrap writes. See [`AdminService::bootstrap`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BootstrapRequest {
     /// The cluster.
     pub topology: TopologySpec,
@@ -123,11 +131,12 @@ pub struct BootstrapRequest {
     /// Its priority classes.
     pub classes: Vec<PriorityClass>,
     /// The policy, as TOML; empty for the default policy.
+    #[serde(default)]
     pub policy_toml: String,
 }
 
 /// A policy as stored.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PolicyView {
     /// Its name.
     pub name: String,
@@ -459,6 +468,18 @@ impl AdminService {
                 ),
             })),
         }
+    }
+
+    /// The engine's metrics in the Prometheus text format, for whoever
+    /// scrapes them over HTTP: the same text as
+    /// [`metrics`](Self::metrics), and a Viewer may read it.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::PermissionDenied`] only.
+    pub fn scrape(&self, caller: &Caller) -> Result<String, ApiError> {
+        caller.authorize(Operation::Metrics, None)?;
+        Ok(self.state.engine.metrics_text())
     }
 
     /// The engine's metrics in the Prometheus text format.

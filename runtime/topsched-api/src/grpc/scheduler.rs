@@ -255,7 +255,7 @@ impl SchedulerService for SchedulerApi {
             request.get_ref().workload_id.as_deref(),
             "workload_id",
         ))?;
-        let stream = call.check(watch_decisions(&self.state, &call.caller, workload))?;
+        let stream = call.check(watch_decisions(&self.state, &call.caller, workload, None))?;
         let ended = call.stream_end();
         let stream = stream.into_stream().map(move |event| match event {
             Ok(event) => Ok(v1::WatchDecisionsResponse {

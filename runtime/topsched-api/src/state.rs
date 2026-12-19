@@ -5,11 +5,13 @@
 //! reference counts, so every request may have its own.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use tokio::sync::{Notify, Semaphore};
+
 use topsched_engine::topsched_store::{AnyCodec, KvStore, TypedStore};
-use topsched_engine::{EngineHandle, MirrorView};
+use topsched_engine::{EngineHandle, MirrorView, Shutdown};
 use topsched_model::ids::Timestamp;
 
 use crate::auth::{AuthLayer, Authenticator, Transport};
@@ -22,6 +24,25 @@ use crate::streams::{DecisionFeed, FeedOptions, NoticeFeed, StoreTenants};
 pub struct RequestId(String);
 
 impl RequestId {
+    /// The longest ID a client may give a request, in characters.
+    pub const MAX_CLIENT_LEN: usize = 128;
+
+    /// The ID a client gave its request, in an `x-request-id` header:
+    /// 1 to [`MAX_CLIENT_LEN`](Self::MAX_CLIENT_LEN) characters of
+    /// `A`-`Z`, `a`-`z`, `0`-`9`, `-`, `_`, `.` and `:`. Anything else
+    /// is `None`, and the server names the request itself: what a
+    /// client sends ends up in the log, and must not be able to forge a
+    /// line of it.
+    #[must_use]
+    pub fn from_client(text: &str) -> Option<Self> {
+        let fits = !text.is_empty()
+            && text.len() <= Self::MAX_CLIENT_LEN
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'));
+        fits.then(|| Self(text.to_owned()))
+    }
+
     /// The ID as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -63,6 +84,134 @@ impl RequestIds {
     }
 }
 
+/// Counts the requests that have been let in and not yet answered:
+/// what a server waits for before it ends. Clones count together.
+#[derive(Clone, Debug, Default)]
+pub struct InFlight {
+    shared: Arc<InFlightShared>,
+}
+
+#[derive(Debug, Default)]
+struct InFlightShared {
+    count: AtomicUsize,
+    idle: Notify,
+}
+
+/// One request in flight, until dropped.
+#[derive(Debug)]
+pub struct InFlightGuard {
+    shared: Arc<InFlightShared>,
+}
+
+impl InFlight {
+    /// Counts one request in, until the guard is dropped.
+    #[must_use]
+    pub fn enter(&self) -> InFlightGuard {
+        self.shared.count.fetch_add(1, Ordering::SeqCst);
+        InFlightGuard {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// How many requests are in flight.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.shared.count.load(Ordering::SeqCst)
+    }
+
+    /// Waits until no request is in flight; returns at once if none is.
+    pub async fn idle(&self) {
+        loop {
+            // Asked for before the look, so that a request ending
+            // between the look and the wait is not missed.
+            let notified = self.shared.idle.notified();
+            if self.count() == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.shared.count.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.shared.idle.notify_waiters();
+        }
+    }
+}
+
+/// Where a server is in its life, as both transports see it. Clones
+/// are the same lifecycle.
+///
+/// A server that stops goes through it in order: it
+/// [drains](Self::drain), which makes it say it is not ready; it waits
+/// for the requests [in flight](Self::in_flight), and
+/// [cuts](Self::cut_requests) those that take too long; and it
+/// [ends its streams](Self::end_streams).
+#[derive(Clone, Debug, Default)]
+pub struct Lifecycle {
+    draining: Shutdown,
+    cut: Shutdown,
+    streams: Shutdown,
+    in_flight: InFlight,
+}
+
+impl Lifecycle {
+    /// Says the server is on its way out: readiness answers 503 and
+    /// the gRPC health service `NOT_SERVING` from now on. Requests are
+    /// still answered. There is no way back.
+    pub fn drain(&self) {
+        self.draining.trigger();
+    }
+
+    /// Whether [`drain`](Self::drain) was called.
+    #[must_use]
+    pub fn is_draining(&self) -> bool {
+        self.draining.is_triggered()
+    }
+
+    /// Waits until [`drain`](Self::drain) is called.
+    pub async fn draining(&self) {
+        self.draining.wait().await;
+    }
+
+    /// Answers every request in flight, and every one that still comes,
+    /// that the server is unavailable, instead of what it asked for:
+    /// for the requests a server that stops has waited for long
+    /// enough. What such a request asked for may or may not have been
+    /// done.
+    pub fn cut_requests(&self) {
+        self.cut.trigger();
+    }
+
+    /// The signal [`cut_requests`](Self::cut_requests) triggers: what a
+    /// request in flight watches.
+    #[must_use]
+    pub fn requests_cut(&self) -> Shutdown {
+        self.cut.clone()
+    }
+
+    /// Ends every open stream, each with an error that says the server
+    /// is shutting down, and every stream opened from now on at once.
+    pub fn end_streams(&self) {
+        self.streams.trigger();
+    }
+
+    /// The signal [`end_streams`](Self::end_streams) triggers: what a
+    /// stream watches.
+    #[must_use]
+    pub fn streams_ended(&self) -> Shutdown {
+        self.streams.clone()
+    }
+
+    /// The requests let in and not yet answered, on both transports.
+    #[must_use]
+    pub fn in_flight(&self) -> &InFlight {
+        &self.in_flight
+    }
+}
+
 /// The store, typed, as the API reads and writes it.
 pub type ApiTypedStore = TypedStore<Arc<dyn KvStore>, AnyCodec>;
 
@@ -86,6 +235,13 @@ pub struct ApiState {
     pub notices: NoticeFeed,
     /// The engine's decisions, likewise.
     pub decisions: DecisionFeed,
+    /// Where the server is in its life: serving, draining, ending its
+    /// streams.
+    pub lifecycle: Lifecycle,
+    /// The places requests take while they are answered:
+    /// `limits.max_concurrent_requests` of them, for both transports
+    /// together.
+    pub permits: Arc<Semaphore>,
 }
 
 impl fmt::Debug for ApiState {
@@ -138,7 +294,14 @@ impl ApiState {
             store,
             authenticator: Authenticator::from_config(&config.auth),
             request_ids: RequestIds::new(&config.engine.node_id),
+            permits: Arc::new(Semaphore::new(
+                config
+                    .limits
+                    .max_concurrent_requests
+                    .min(Semaphore::MAX_PERMITS),
+            )),
             config: Arc::new(config),
+            lifecycle: Lifecycle::default(),
         })
     }
 

@@ -81,7 +81,7 @@
 //! | `auth.tokens[i].subject` | Not empty. |
 //! | `limits.*` | Above zero. |
 //! | `limits.default_page_size` | At most `limits.max_page_size`. |
-//! | `metrics_path` | Starts with `/`. |
+//! | `metrics_path` | `/` and then letters, digits, `/`, `-`, `_` or `.`; not `/healthz`, `/readyz` or under `/v1`. |
 //! | `engine` | The engine's own rules. |
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -499,6 +499,27 @@ impl ApiConfig {
 
         if !self.metrics_path.starts_with('/') {
             return Err(ConfigError::field("metrics_path", "must start with `/`"));
+        }
+        // The path is a route of the HTTP server, beside its own.
+        if self.metrics_path.len() < 2
+            || !self
+                .metrics_path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
+        {
+            return Err(ConfigError::field(
+                "metrics_path",
+                "must be `/` and then letters, digits, `/`, `-`, `_` or `.`",
+            ));
+        }
+        if matches!(self.metrics_path.as_str(), "/healthz" | "/readyz")
+            || self.metrics_path == "/v1"
+            || self.metrics_path.starts_with("/v1/")
+        {
+            return Err(ConfigError::field(
+                "metrics_path",
+                "is a path of the API itself: not `/healthz`, `/readyz` or under `/v1`",
+            ));
         }
 
         self.engine.validate().map_err(engine_error)

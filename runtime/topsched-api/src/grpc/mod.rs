@@ -8,7 +8,7 @@
 //! | --- | --- |
 //! | `topsched.v1.SchedulerService` | [`SchedulerApi`] |
 //! | `topsched.v1.AdminService` | [`AdminApi`] |
-//! | `grpc.health.v1.Health` | Both services, and the server as a whole, `SERVING` until the engine starts to stop, and `NOT_SERVING` from then. |
+//! | `grpc.health.v1.Health` | Both services, and the server as a whole, `SERVING` until the server starts to drain or the engine to stop, and `NOT_SERVING` from then. |
 //! | `grpc.reflection.v1.ServerReflection`, and `v1alpha` | The schema of all of the above, if `reflection` is on. |
 //!
 //! # What every request passes
@@ -17,10 +17,11 @@
 //!    token is answered `UNAUTHENTICATED`; the health service alone
 //!    answers without one. Reflection needs a token, of any role.
 //! 2. **The limits.** More than `limits.max_concurrent_requests` at
-//!    once, and the request is answered `RESOURCE_EXHAUSTED` instead of
-//!    waiting. One that has no answer after `limits.request_timeout_ms`
+//!    once, over both transports together, and the request is answered
+//!    `RESOURCE_EXHAUSTED` instead of waiting. One that has no answer after `limits.request_timeout_ms`
 //!    is answered `UNAVAILABLE`; what it asked for may or may not have
-//!    been done. Both count a request until its response begins, so a
+//!    been done. So is one still unanswered when a server that stops
+//!    has waited its grace period out. Both count a request until its response begins, so a
 //!    stream is neither timed out nor counted once it is open.
 //! 3. **The handler**, which reads the caller, converts the request,
 //!    calls the service layer and converts what it returns. A message
@@ -62,6 +63,8 @@ use tower_layer::Layer;
 use tower_service::Service;
 use tracing::Span;
 
+use topsched_engine::Shutdown;
+
 use topsched_model::error::ModelError;
 use topsched_proto::v1::admin_service_server::AdminServiceServer;
 use topsched_proto::v1::scheduler_service_server::SchedulerServiceServer;
@@ -71,7 +74,7 @@ use crate::auth::{Operation, Principal, Transport};
 use crate::errors::{ApiError, REQUEST_ID_HEADER};
 use crate::pagination::{Page, PageRequest, PAGE_SIZE_PATH, TOKEN_PATH};
 use crate::service::Caller;
-use crate::state::{ApiState, RequestId};
+use crate::state::{ApiState, InFlight, RequestId};
 
 pub mod admin;
 pub mod explain;
@@ -98,7 +101,8 @@ const HEALTH_PATHS: [&str; 2] = [
 /// the [module documentation](self).
 ///
 /// Spawns the task that turns the health service to `NOT_SERVING` when
-/// the engine starts to stop.
+/// the server starts to drain ([`Lifecycle::drain`](crate::state::Lifecycle::drain))
+/// or the engine to stop.
 ///
 /// # Panics
 ///
@@ -130,9 +134,12 @@ pub fn router(state: ApiState) -> Routes {
     if serving.as_mut().now_or_never().is_none() {
         tokio::spawn(serving);
     }
-    let stopping = state.engine.stopping();
+    let (stopping, lifecycle) = (state.engine.stopping(), state.lifecycle.clone());
     tokio::spawn(async move {
-        stopping.wait().await;
+        tokio::select! {
+            () = stopping.wait() => {}
+            () = lifecycle.draining() => {}
+        }
         for name in names {
             reporter
                 .set_service_status(name, ServingStatus::NotServing)
@@ -161,10 +168,7 @@ pub fn router(state: ApiState) -> Routes {
     for path in HEALTH_PATHS {
         auth = auth.allow_anonymous(path);
     }
-    let limit = LimitLayer::new(
-        limits.max_concurrent_requests,
-        Duration::from_millis(limits.request_timeout_ms),
-    );
+    let limit = LimitLayer::of(&state);
     // The layer added last is the one a request meets first.
     Routes::from(routes.into_axum_router().layer(limit).layer(auth)).prepare()
 }
@@ -175,11 +179,19 @@ pub fn router(state: ApiState) -> Routes {
 
 /// Holds the requests of a transport to a number at once and to a time
 /// each. See the [module documentation](self#what-every-request-passes).
+///
+/// It answers what it refuses in the manner of its transport: gRPC
+/// unless told otherwise with [`transport`](Self::transport).
 #[derive(Clone, Debug)]
 pub struct LimitLayer {
     permits: Arc<Semaphore>,
     max: usize,
-    timeout: Duration,
+    timeout: Option<Duration>,
+    transport: Transport,
+    in_flight: Option<InFlight>,
+    /// Triggered when the server has waited long enough for its
+    /// requests: those in flight are answered that it is unavailable.
+    cut: Option<Shutdown>,
 }
 
 impl LimitLayer {
@@ -191,7 +203,70 @@ impl LimitLayer {
         Self {
             permits: Arc::new(Semaphore::new(max)),
             max,
-            timeout,
+            timeout: Some(timeout),
+            transport: Transport::Grpc,
+            in_flight: None,
+            cut: None,
+        }
+    }
+
+    /// The layer of the server `state` is of: its places, which both
+    /// transports share, its time limit and its count of requests in
+    /// flight. It answers as gRPC unless told otherwise with
+    /// [`transport`](Self::transport).
+    #[must_use]
+    pub fn of(state: &ApiState) -> Self {
+        let limits = &state.config.limits;
+        Self {
+            permits: Arc::clone(&state.permits),
+            max: limits.max_concurrent_requests,
+            timeout: Some(Duration::from_millis(limits.request_timeout_ms)),
+            transport: Transport::Grpc,
+            in_flight: Some(state.lifecycle.in_flight().clone()),
+            cut: Some(state.lifecycle.requests_cut()),
+        }
+    }
+
+    /// The same layer, answering what it refuses in the manner of
+    /// `transport`.
+    #[must_use]
+    pub fn transport(mut self, transport: Transport) -> Self {
+        self.transport = transport;
+        self
+    }
+
+    /// The same layer, also counting the requests it lets in, until
+    /// their responses begin, in `in_flight`.
+    #[must_use]
+    pub fn counting(mut self, in_flight: InFlight) -> Self {
+        self.in_flight = Some(in_flight);
+        self
+    }
+
+    /// A layer that shares this one's places and gives a request no
+    /// time limit: for routes whose responses are streams.
+    #[must_use]
+    pub fn without_timeout(&self) -> Self {
+        Self {
+            timeout: None,
+            ..self.clone()
+        }
+    }
+
+    /// `error` as the response to a request that never reached its
+    /// handler.
+    fn refusal(&self, error: &ApiError, request_id: Option<&RequestId>) -> Response<Body> {
+        match self.transport {
+            Transport::Rest => error.to_response(request_id.map_or("", RequestId::as_str)),
+            Transport::Grpc => {
+                let mut response = error.to_status().into_http::<Body>();
+                if let Some(value) =
+                    request_id.and_then(|id| http::HeaderValue::from_str(id.as_str()).ok())
+                {
+                    response.headers_mut().insert(REQUEST_ID_HEADER, value);
+                }
+                response
+            }
         }
     }
 }
@@ -212,16 +287,6 @@ impl<S> Layer<S> for LimitLayer {
 pub struct LimitService<S> {
     inner: S,
     layer: LimitLayer,
-}
-
-/// `error` as the response of a gRPC call that never reached its
-/// handler.
-fn refusal(error: &ApiError, request_id: Option<&RequestId>) -> Response<Body> {
-    let mut response = error.to_status().into_http::<Body>();
-    if let Some(value) = request_id.and_then(|id| http::HeaderValue::from_str(id.as_str()).ok()) {
-        response.headers_mut().insert(REQUEST_ID_HEADER, value);
-    }
-    response
 }
 
 impl<S> Service<Request<Body>> for LimitService<S>
@@ -245,28 +310,48 @@ where
                 self.layer.max
             ));
             tracing::warn!(path = request.uri().path(), "{error}");
-            return Box::pin(std::future::ready(Ok(refusal(&error, request_id.as_ref()))));
+            let refused = self.layer.refusal(&error, request_id.as_ref());
+            return Box::pin(std::future::ready(Ok(refused)));
         };
+        let counted = self.layer.in_flight.as_ref().map(InFlight::enter);
         // The clone that was polled ready is the one to call.
         let clone = self.inner.clone();
         let mut inner = std::mem::replace(&mut self.inner, clone);
-        let timeout = self.layer.timeout;
+        let layer = self.layer.clone();
         let path = request.uri().path().to_owned();
         let response = inner.call(request);
         Box::pin(async move {
-            let _permit = permit;
-            match tokio::time::timeout(timeout, response).await {
-                Ok(response) => response,
-                Err(_) => {
-                    let error = ApiError::unavailable(format!(
+            let (_permit, _counted) = (permit, counted);
+            // In time, or not at all.
+            let answered = async {
+                match layer.timeout {
+                    Some(timeout) => tokio::time::timeout(timeout, response).await.ok(),
+                    None => Some(response.await),
+                }
+            };
+            let cut = async {
+                match &layer.cut {
+                    Some(cut) => cut.wait().await,
+                    None => std::future::pending().await,
+                }
+            };
+            let error = tokio::select! {
+                biased;
+                answered = answered => match answered {
+                    Some(response) => return response,
+                    None => ApiError::unavailable(format!(
                         "the request was not answered within {} ms; it may or may not have \
                          been carried out",
-                        timeout.as_millis()
-                    ));
-                    tracing::warn!(path, "{error}");
-                    Ok(refusal(&error, request_id.as_ref()))
-                }
-            }
+                        layer.timeout.unwrap_or_default().as_millis()
+                    )),
+                },
+                () = cut => ApiError::unavailable(
+                    "the server shut down before the request was answered; it may or may not \
+                     have been carried out",
+                ),
+            };
+            tracing::warn!(path, "{error}");
+            Ok(layer.refusal(&error, request_id.as_ref()))
         })
     }
 }

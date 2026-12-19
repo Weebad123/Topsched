@@ -5,6 +5,8 @@
 #![allow(dead_code)]
 
 pub mod grpc;
+pub mod rest;
+pub mod server;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -426,4 +428,74 @@ pub fn training(id: &str, replicas: u32, gpus: u32) -> Workload {
         Timestamp::from_millis(NOW),
     )
     .unwrap()
+}
+
+// ---------------------------------------------------------------------
+// Feeds the tests send into
+// ---------------------------------------------------------------------
+
+use tokio::sync::broadcast;
+use topsched_api::streams::{DecisionFeed, FeedOptions, NoticeFeed, NoticeItem, StoreTenants};
+use topsched_api::topsched_engine::NoticeId;
+
+/// The state of `h`, with feeds the test sends into in the place of the
+/// engine's: each keeps `replay` events and lets a stream fall `buffer`
+/// behind.
+pub fn fed_by_hand(
+    h: &Harness,
+    replay: usize,
+    buffer: usize,
+) -> (
+    ApiState,
+    broadcast::Sender<DecisionRecord>,
+    broadcast::Sender<NoticeItem>,
+) {
+    let options = FeedOptions {
+        replay,
+        stream_buffer: buffer,
+        from_cycle: 0,
+    };
+    let tenants = StoreTenants::new(h.store.clone() as Arc<dyn KvStore>);
+    let (decisions, decisions_rx) = broadcast::channel(1 << 17);
+    let (notices, notices_rx) = broadcast::channel(1 << 17);
+    let mut state = h.state.clone();
+    state.decisions = DecisionFeed::decisions(decisions_rx, tenants.clone(), options).unwrap();
+    state.notices = NoticeFeed::notices(notices_rx, tenants, options).unwrap();
+    (state, decisions, notices)
+}
+
+/// Decision `n`: of cycle `n`, about no workload.
+pub fn decision(n: u64) -> DecisionRecord {
+    decision_about(n, None)
+}
+
+/// A decision of cycle `cycle` about `workload`.
+pub fn decision_about(cycle: u64, workload: Option<&str>) -> DecisionRecord {
+    DecisionRecord {
+        cycle,
+        revision: Revision::new(cycle),
+        policy_fingerprint: 7,
+        workload: workload.map(|name| name.parse().unwrap()),
+        kind: topsched_api::topsched_engine::topsched_core::cycle::decisions::DecisionKind::LifecycleAdvanced,
+        admission: None,
+        scope: None,
+        score: None,
+        top_reasons: Vec::new(),
+        notes: vec![format!("decision of cycle {cycle}")],
+    }
+}
+
+/// Notice `n`: two a unit, four units a cycle.
+pub fn notice(n: u64) -> NoticeItem {
+    (
+        NoticeId {
+            cycle: n / 8,
+            seq: (n % 8) as u32 / 2,
+            index: (n % 2) as u32,
+        },
+        Notice::Warning {
+            code: "test".into(),
+            detail: format!("notice {n}"),
+        },
+    )
 }

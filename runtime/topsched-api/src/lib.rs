@@ -38,7 +38,8 @@
 //! | [`pagination`] | [`Pager`] and [`PageToken`]: lists in pages, read at one revision. |
 //! | [`service`] | [`Services`]: every endpoint, once, for both transports. |
 //! | [`streams`] | [`NoticeFeed`](streams::NoticeFeed) and [`DecisionFeed`](streams::DecisionFeed): what the engine sends, buffered for replay and streamed. |
-//! | [`server`], [`grpc`], [`rest`] | The transports. |
+//! | [`grpc`], [`rest`] | The two transports: their routers, layers and handlers. |
+//! | [`server`] | [`ApiServer`]: an engine and both transports on their sockets, started and stopped in order. |
 
 #![forbid(unsafe_code)]
 #![warn(missing_debug_implementations, rust_2018_idioms)]
@@ -67,5 +68,6 @@ pub use crate::config::{ApiConfig, AuthMode, ConfigError, Limits, TlsConfig, Tok
 pub use crate::convert::{ClusterStatus, TopologySummary, WorkloadPhase, WorkloadView};
 pub use crate::errors::ApiError;
 pub use crate::pagination::{Page, PageRequest, PageToken, Pager};
+pub use crate::server::{ApiServer, ApiServerHandle, ServerError, ServerShutdownReport};
 pub use crate::service::{Caller, Services};
-pub use crate::state::{ApiState, RequestId, RequestIds};
+pub use crate::state::{ApiState, Lifecycle, RequestId, RequestIds};

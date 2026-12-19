@@ -28,6 +28,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use serde::Serialize;
+
 use topsched_engine::topsched_core::cycle::{PolicySet, Signal};
 use topsched_engine::topsched_core::placement::{
     plan_workload, Candidate, PlacementOutcome, Placer, ReplicaPlacer, ScoreBreakdown, Weights,
@@ -110,7 +112,7 @@ impl PageFilter<WorkloadRecord> for WorkloadMatcher<'_> {
 
 /// What the next cycle would do with a workload. See the
 /// [module documentation](self#preview).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PreviewResult {
     /// Whether it would be placed.
     pub placeable: bool,
