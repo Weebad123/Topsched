@@ -1089,3 +1089,38 @@ fn a_workload_record_of_every_status_is_counted_once_in_the_status() {
         WorkloadStatus::Submitted
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_handle_shows_the_mirror_as_of_the_last_step_and_the_engines_time() {
+    let (store, _) = bootstrapped(2, 2);
+    let (handle, _) = start(&store, "node-a");
+
+    // From the start there is a view: the mirror as it was loaded.
+    let first = handle.mirror_view();
+    assert!(first.records.is_empty());
+    assert_eq!(first.topology.gpu_count(), 32);
+    assert_eq!(first.revision(), first.mirror().revision);
+
+    // A view never changes; the handle gives a newer one once a step
+    // has seen the store move.
+    handle.submit_workload(wall_job("w1", 4)).unwrap();
+    until("the view shows w1", || {
+        handle.mirror_view().records.contains_key(&wid("w1"))
+    })
+    .await;
+    assert!(first.records.is_empty());
+    let later = handle.mirror_view();
+    assert!(later.revision() > first.revision());
+    assert!(later.revision() <= store.current_revision());
+    until("the view is level with the status", || {
+        handle.mirror_view().revision() == handle.status().mirror_revision
+    })
+    .await;
+
+    // The time is the clock's the engine was started on.
+    let before = SystemClock::shared().now();
+    let now = handle.now();
+    let after = SystemClock::shared().now();
+    assert!(before <= now && now <= after, "{before:?} {now:?} {after:?}");
+    handle.shutdown().await;
+}

@@ -62,7 +62,9 @@ pub mod lifecycle_driver;
 pub use crate::clock::{FixedClock, ManualClock, SharedClock, SystemClock};
 pub use crate::commit::{build_txn, commit_cycle, CommitReport};
 pub use crate::config::EngineConfig;
-pub use crate::engine::{open_store, Engine, EngineCore, EngineHandle, EngineStatus, StepReport};
+pub use crate::engine::{
+    open_store, Engine, EngineCore, EngineHandle, EngineStatus, MirrorView, StepReport,
+};
 pub use crate::leader::{reap, Elector, LeaderRecord, LeaderState};
 pub use crate::lifecycle_driver::{
     bootstrap, submit_workload, withdraw_workload, BroadcastSink, CollectingSink, NoticeId,

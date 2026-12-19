@@ -190,6 +190,48 @@ impl AdmissionView {
     }
 }
 
+/// The engine's mirror as it stood after a step: a copy nobody writes
+/// to, for whoever answers questions about the cluster. It reads as the
+/// [`Mirror`] it holds.
+///
+/// A view never changes. The engine makes a new one after every step
+/// that moved its mirror; [`EngineHandle::mirror_view`] hands out the
+/// latest.
+#[derive(Clone, Debug)]
+pub struct MirrorView {
+    mirror: Mirror,
+}
+
+impl MirrorView {
+    /// A view of `mirror` as it is now.
+    #[must_use]
+    pub fn of(mirror: &Mirror) -> Self {
+        Self {
+            mirror: mirror.clone(),
+        }
+    }
+
+    /// The mirror as it stood.
+    #[must_use]
+    pub fn mirror(&self) -> &Mirror {
+        &self.mirror
+    }
+
+    /// The store revision the view is at.
+    #[must_use]
+    pub fn revision(&self) -> Revision {
+        self.mirror.revision
+    }
+}
+
+impl std::ops::Deref for MirrorView {
+    type Target = Mirror;
+
+    fn deref(&self) -> &Mirror {
+        &self.mirror
+    }
+}
+
 /// Whether something done `every` so often, and last at `last`, is due
 /// at `now`. Due at once if never done, and if the clock was set back
 /// to before the last time.
@@ -904,6 +946,8 @@ struct Shared {
     stopping: AtomicBool,
     status: RwLock<EngineStatus>,
     admission: RwLock<Arc<AdmissionView>>,
+    /// The mirror as of the last step that moved it.
+    view: RwLock<Arc<MirrorView>>,
 }
 
 impl Shared {
@@ -919,8 +963,15 @@ impl Shared {
             core.request_cycle(now);
         }
         let reloads = core.mirror_reloads();
+        let revision = core.mirror().revision;
         let stepped = core.step(now);
         *self.status.write().unwrap_or_else(PoisonError::into_inner) = core.status();
+        // Copied only when the mirror moved: a step that found nothing
+        // new leaves the view it has.
+        if core.mirror().revision != revision || core.mirror_reloads() != reloads {
+            *self.view.write().unwrap_or_else(PoisonError::into_inner) =
+                Arc::new(MirrorView::of(core.mirror()));
+        }
         if core.mirror_reloads() != reloads {
             *self
                 .admission
@@ -1017,6 +1068,7 @@ impl Engine {
             explain: core.explain_index(),
             status: RwLock::new(core.status()),
             admission: RwLock::new(Arc::new(AdmissionView::of(core.mirror()))),
+            view: RwLock::new(Arc::new(MirrorView::of(core.mirror()))),
             core: Mutex::new(core),
             store,
             clock,
@@ -1260,6 +1312,20 @@ impl EngineHandle {
             .unwrap_or_else(PoisonError::into_inner)
             .why(workload)
             .cloned()
+    }
+
+    /// The engine's mirror as of the last step that moved it: what
+    /// the engine knows of the cluster, to be read and never written.
+    /// It trails the store by at most a step.
+    #[must_use]
+    pub fn mirror_view(&self) -> Arc<MirrorView> {
+        Arc::clone(&self.shared.view.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The time on the clock the engine runs on.
+    #[must_use]
+    pub fn now(&self) -> Timestamp {
+        self.shared.clock.now()
     }
 
     /// The engine's metrics in the Prometheus text format.
