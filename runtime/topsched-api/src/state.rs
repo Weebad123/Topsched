@@ -14,6 +14,7 @@ use topsched_model::ids::Timestamp;
 
 use crate::auth::{AuthLayer, Authenticator, Transport};
 use crate::config::{ApiConfig, ConfigError};
+use crate::streams::{DecisionFeed, FeedOptions, NoticeFeed, StoreTenants};
 
 /// The ID of one request: `{node_id}-{counter}`. It names the request
 /// in the log and in the error a client is sent.
@@ -80,6 +81,11 @@ pub struct ApiState {
     pub authenticator: Authenticator,
     /// Where request IDs come from.
     pub request_ids: RequestIds,
+    /// The engine's notices, buffered for replay: what streams of
+    /// notices read.
+    pub notices: NoticeFeed,
+    /// The engine's decisions, likewise.
+    pub decisions: DecisionFeed,
 }
 
 impl fmt::Debug for ApiState {
@@ -96,17 +102,37 @@ impl ApiState {
     /// The state of an API in front of `engine`, which runs on
     /// `store`, under `config`.
     ///
+    /// Starts the two threads that feed the streams of notices and of
+    /// decisions. Each feed keeps the last `limits.stream_buffer`
+    /// events for replay, and lets a stream fall as many behind. The
+    /// call waits for a step of the engine that is under way, so that
+    /// the feeds begin between two cycles.
+    ///
     /// # Errors
     ///
     /// [`ConfigError`] if `config` breaks a rule of
-    /// [`ApiConfig::validate`].
+    /// [`ApiConfig::validate`], or a feed's thread cannot be started.
     pub fn new(
         engine: EngineHandle,
         store: Arc<dyn KvStore>,
         config: ApiConfig,
     ) -> Result<Self, ConfigError> {
         config.validate()?;
+        let events = engine.subscribe_events();
+        let options = FeedOptions {
+            replay: config.limits.stream_buffer,
+            stream_buffer: config.limits.stream_buffer,
+            from_cycle: events.from_cycle,
+        };
+        let tenants = StoreTenants::new(Arc::clone(&store));
+        let unfed = |error: std::io::Error| {
+            ConfigError(format!("the feeder of the API's streams could not be started: {error}"))
+        };
         Ok(Self {
+            notices: NoticeFeed::notices(events.notices, tenants.clone(), options)
+                .map_err(unfed)?,
+            decisions: DecisionFeed::decisions(events.decisions, tenants, options)
+                .map_err(unfed)?,
             engine,
             typed: TypedStore::new(Arc::clone(&store), AnyCodec::default()),
             store,

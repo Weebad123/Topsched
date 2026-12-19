@@ -22,8 +22,9 @@ sha2 = "0.10"
 # Token hashes are compared in constant time.
 subtle = "2"
 thiserror = "2"
-# Previews run on a blocking thread.
-tokio = { version = "1", default-features = false, features = ["rt"] }
+# Previews and store reads run on blocking threads; streams are fed by
+# tasks; requests have a timeout.
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 toml = "1"
 pin-project-lite = "0.2"
 # Page tokens are postcard bytes.
@@ -31,9 +32,18 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 tower-layer = "0.3"
 tower-service = "0.3"
 tracing = "0.1"
+# The gRPC transport: routing, the health service and reflection.
+tonic = { version = "0.14", default-features = false, features = ["router", "transport", "codegen"] }
+tonic-health = { version = "0.14", default-features = false }
+tonic-reflection = { version = "0.14", default-features = false, features = ["server"] }
+# Streams of notices and decisions.
+futures-core = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 http-body-util = "0.1"
-tokio = { version = "1", default-features = false, features = ["macros", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "rt-multi-thread", "time"] }
+# The gRPC tests serve on a loopback socket.
+tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

@@ -37,6 +37,7 @@
 //! | [`convert`] | The engine's types as messages: [`WorkloadView`], [`ClusterStatus`], [`TopologySummary`]. |
 //! | [`pagination`] | [`Pager`] and [`PageToken`]: lists in pages, read at one revision. |
 //! | [`service`] | [`Services`]: every endpoint, once, for both transports. |
+//! | [`streams`] | [`NoticeFeed`](streams::NoticeFeed) and [`DecisionFeed`](streams::DecisionFeed): what the engine sends, buffered for replay and streamed. |
 //! | [`server`], [`grpc`], [`rest`] | The transports. |
 
 #![forbid(unsafe_code)]
@@ -53,6 +54,7 @@ pub mod rest;
 pub mod server;
 pub mod service;
 pub mod state;
+pub mod streams;
 
 pub use topsched_engine;
 pub use topsched_model;

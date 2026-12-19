@@ -19,6 +19,7 @@ use topsched_model::gpu::GpuModel;
 use topsched_model::ids::{DomainId, QueueId, WorkloadId};
 use topsched_model::reservation::{Reservation, ReservationState};
 use topsched_model::topology::{Domain, Endpoint, Gpu, Link, TopologyLevel};
+use topsched_proto::v1;
 
 use super::{pager, Caller};
 use crate::auth::Operation;
@@ -461,5 +462,51 @@ impl ClusterService {
             page.token.as_deref(),
         )?;
         Ok(page.map(|(reservation, _)| reservation))
+    }
+}
+
+// ---------------------------------------------------------------------
+// As messages
+// ---------------------------------------------------------------------
+
+impl From<&QueueStatus> for v1::GetQueueStatusResponse {
+    fn from(status: &QueueStatus) -> Self {
+        Self {
+            pending: status.pending,
+            running: status.running,
+            standing_bp: status.standing_bp,
+            usage: status
+                .usage
+                .iter()
+                .map(|usage| v1::QueueQuotaUsage {
+                    model: Some((&usage.model).into()),
+                    guaranteed: usage.guaranteed,
+                    limit: usage.limit,
+                    in_use: usage.in_use,
+                })
+                .collect(),
+            reservations: status.reservations.iter().map(v1::Reservation::from).collect(),
+            order: status
+                .order
+                .iter()
+                .map(|queued| v1::QueuedWorkload {
+                    workload_id: queued.workload.to_string(),
+                    position: queued.position,
+                    effective_priority: queued.effective_priority,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<&DomainDetail> for v1::GetDomainResponse {
+    fn from(detail: &DomainDetail) -> Self {
+        Self {
+            domain: Some(v1::Domain::from(&detail.domain)),
+            children: detail.children.iter().map(v1::Domain::from).collect(),
+            gpus: detail.gpus.iter().map(v1::Gpu::from).collect(),
+            uplinks: detail.uplinks.iter().map(v1::Link::from).collect(),
+            free: crate::convert::model_counts(&detail.free),
+        }
     }
 }

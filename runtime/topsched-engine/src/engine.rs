@@ -190,6 +190,75 @@ impl AdmissionView {
     }
 }
 
+/// Hands every decision that committed to whoever has subscribed: the
+/// API's streams.
+///
+/// It is a broadcast channel, as the notices'
+/// [`BroadcastSink`] is. A subscriber sees the decisions sent after it
+/// subscribed, in the order they committed. One that falls more than
+/// the capacity behind is told how many it missed
+/// (`RecvError::Lagged`) and goes on from the oldest still there. With
+/// no subscriber a decision is dropped.
+#[derive(Debug)]
+pub struct DecisionBroadcast {
+    sender: Mutex<Option<broadcast::Sender<DecisionRecord>>>,
+}
+
+impl DecisionBroadcast {
+    /// A broadcast whose subscribers may each fall `capacity`
+    /// decisions behind. A capacity of zero counts as one.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        let (sender, _) = broadcast::channel(capacity.max(1));
+        Self {
+            sender: Mutex::new(Some(sender)),
+        }
+    }
+
+    fn sender(&self) -> std::sync::MutexGuard<'_, Option<broadcast::Sender<DecisionRecord>>> {
+        self.sender.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A receiver of every decision sent from now on. On a closed
+    /// broadcast it is closed from the start.
+    #[must_use]
+    pub fn subscribe(&self) -> broadcast::Receiver<DecisionRecord> {
+        match &*self.sender() {
+            Some(sender) => sender.subscribe(),
+            None => broadcast::channel(1).1,
+        }
+    }
+
+    /// Sends `records`, in order.
+    pub fn send(&self, records: &[DecisionRecord]) {
+        if let Some(sender) = &*self.sender() {
+            for record in records {
+                // An error only says nobody is subscribed.
+                let _ = sender.send(record.clone());
+            }
+        }
+    }
+
+    /// Closes the broadcast: later decisions are dropped, and every
+    /// subscriber is told the stream has ended once it has read what
+    /// was sent before.
+    pub fn close(&self) {
+        self.sender().take();
+    }
+}
+
+/// What [`EngineHandle::subscribe_events`] returns.
+#[derive(Debug)]
+pub struct EngineEvents {
+    /// Every notice sent from now on.
+    pub notices: broadcast::Receiver<(NoticeId, Notice)>,
+    /// Every decision that commits from now on.
+    pub decisions: broadcast::Receiver<DecisionRecord>,
+    /// The first cycle the receivers see whole: no notice or decision
+    /// of this cycle or a later one was sent before they subscribed.
+    pub from_cycle: u64,
+}
+
 /// The engine's mirror as it stood after a step: a copy nobody writes
 /// to, for whoever answers questions about the cluster. It reads as the
 /// [`Mirror`] it holds.
@@ -273,6 +342,8 @@ pub struct EngineCore {
     inbox: SignalInbox,
     metrics: EngineMetrics,
     explain: Arc<RwLock<ExplainIndex>>,
+    /// Where the decisions that commit are sent.
+    decisions: Arc<DecisionBroadcast>,
     last_reap: Option<Timestamp>,
     last_keepalive: Option<Timestamp>,
     last_attempt: Option<Timestamp>,
@@ -365,6 +436,7 @@ impl EngineCore {
             ));
         }
         let metrics = EngineMetrics::new();
+        let decision_capacity = config.channels.notices_capacity;
         let core = Self {
             elector: Elector::new(store.clone(), config.node_id.clone(), config.leader.clone())?,
             triggers: TriggerPolicy::new(&config.cycle),
@@ -378,6 +450,7 @@ impl EngineCore {
             sink,
             metrics,
             explain: Arc::new(RwLock::new(ExplainIndex::new())),
+            decisions: Arc::new(DecisionBroadcast::new(decision_capacity)),
             last_reap: None,
             last_keepalive: None,
             last_attempt: None,
@@ -419,6 +492,14 @@ impl EngineCore {
     #[must_use]
     pub fn explain_index(&self) -> Arc<RwLock<ExplainIndex>> {
         Arc::clone(&self.explain)
+    }
+
+    /// Where the decisions that commit are sent, as they commit: every
+    /// record [`explain`](Self::explain) is told of, in order. It holds
+    /// as many as `channels.notices_capacity` for a slow subscriber.
+    #[must_use]
+    pub fn decision_broadcast(&self) -> Arc<DecisionBroadcast> {
+        Arc::clone(&self.decisions)
     }
 
     /// The mirror, as current as the last step made it.
@@ -811,10 +892,12 @@ impl EngineCore {
             }
         }
         self.metrics.notices_sent(commit.notices.len() as u64);
+        let decided = &output.records[..committed.min(output.records.len())];
         self.explain
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .ingest(&output.records[..committed.min(output.records.len())]);
+            .ingest(decided);
+        self.decisions.send(decided);
 
         let complete = commit.is_complete(output.units.len());
         if !complete && !signals.is_empty() {
@@ -938,6 +1021,7 @@ struct Shared {
     metrics: EngineMetrics,
     explain: Arc<RwLock<ExplainIndex>>,
     notices: Arc<BroadcastSink>,
+    decisions: Arc<DecisionBroadcast>,
     /// Something happened that a step should look at.
     wake: Notify,
     /// A cycle was asked for.
@@ -1066,6 +1150,7 @@ impl Engine {
             inbox: core.inbox().clone(),
             metrics: core.metrics().clone(),
             explain: core.explain_index(),
+            decisions: core.decision_broadcast(),
             status: RwLock::new(core.status()),
             admission: RwLock::new(Arc::new(AdmissionView::of(core.mirror()))),
             view: RwLock::new(Arc::new(MirrorView::of(core.mirror()))),
@@ -1107,6 +1192,7 @@ impl Engine {
             runtime.spawn(async move {
                 stop.wait().await;
                 on.notices.close();
+                on.decisions.close();
             }),
         );
         // leader: the lease is given up, so that another engine can
@@ -1293,6 +1379,51 @@ impl EngineHandle {
         self.shared.notices.subscribe()
     }
 
+    /// A receiver of every decision that commits from now on, in the
+    /// order they commit: what [`explain`](Self::explain) is told of.
+    #[must_use]
+    pub fn subscribe_decisions(&self) -> broadcast::Receiver<DecisionRecord> {
+        self.shared.decisions.subscribe()
+    }
+
+    /// Receivers of every notice and every decision from now on, taken
+    /// between two steps, with the number of the first cycle they see
+    /// whole.
+    ///
+    /// Subscribing by [`subscribe_notices`](Self::subscribe_notices)
+    /// may happen while a cycle is sending, and so see part of it. This
+    /// waits for a step under way to end: it may block for as long as a
+    /// step takes.
+    #[must_use]
+    pub fn subscribe_events(&self) -> EngineEvents {
+        let core = self.shared.core();
+        let counter = core.mirror().carry.cycle_counter;
+        EngineEvents {
+            notices: self.shared.notices.subscribe(),
+            decisions: self.shared.decisions.subscribe(),
+            // The stored counter is the next cycle's number only if
+            // this engine wrote it and has not used it. Otherwise a
+            // cycle may have had it already, here or on another
+            // engine, and the next takes a later one.
+            from_cycle: if core.reserved == Some(counter) {
+                counter
+            } else {
+                counter.saturating_add(1)
+            },
+        }
+    }
+
+    /// A signal that is triggered when the engine starts to stop: by
+    /// [`shutdown`](Self::shutdown), or because its last handle was
+    /// dropped. Holding it does not keep the engine running.
+    #[must_use]
+    pub fn stopping(&self) -> Shutdown {
+        self.plan
+            .stage("triggers")
+            .map(Shutdown::child)
+            .unwrap_or_default()
+    }
+
     /// The engine at a glance, as of its last step.
     #[must_use]
     pub fn status(&self) -> EngineStatus {
@@ -1319,7 +1450,13 @@ impl EngineHandle {
     /// It trails the store by at most a step.
     #[must_use]
     pub fn mirror_view(&self) -> Arc<MirrorView> {
-        Arc::clone(&self.shared.view.read().unwrap_or_else(PoisonError::into_inner))
+        Arc::clone(
+            &self
+                .shared
+                .view
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 
     /// The time on the clock the engine runs on.

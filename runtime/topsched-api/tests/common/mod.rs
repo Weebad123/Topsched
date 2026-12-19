@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod grpc;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -248,6 +250,21 @@ impl io::Write for Log {
     }
 }
 
+/// A subscriber of its own for this thread, until the guard is dropped,
+/// and what it logs at any level: for what is logged across awaits, on
+/// a runtime of one thread.
+pub fn logging() -> (tracing::subscriber::DefaultGuard, Log) {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(move || writer.clone())
+        .finish();
+    (tracing::subscriber::set_default(subscriber), log)
+}
+
 /// Runs `body` with a subscriber of its own on this thread, and
 /// returns what it logged at any level.
 pub fn logged<T>(body: impl FnOnce() -> T) -> (T, Log) {
@@ -311,8 +328,14 @@ pub struct Harness {
 
 impl Harness {
     pub fn start(node: &str) -> Self {
-        let (handle, store, clock) = engine(node);
-        let state = ApiState::new(handle.clone(), store.clone(), api_config(node, tokens())).unwrap();
+        Self::start_with(api_config(node, tokens()))
+    }
+
+    /// As [`start`](Self::start), with the API's settings given: the
+    /// engine is the one `config.engine` names.
+    pub fn start_with(config: ApiConfig) -> Self {
+        let (handle, store, clock) = engine(&config.engine.node_id);
+        let state = ApiState::new(handle.clone(), store.clone(), config).unwrap();
         Self {
             services: Services::new(state.clone()),
             handle,
@@ -372,8 +395,14 @@ pub fn inference(id: &str, replicas: u32, gpus: u32, min: u32, max: u32) -> Work
         Constraints::for_gpu(GpuSelector::Model(H100)),
         Preferences::default(),
         SparePolicy::NONE,
-        LifecyclePolicy::new(false, DurationMs::from_millis(60_000), Some(min), Some(max), None)
-            .unwrap(),
+        LifecyclePolicy::new(
+            false,
+            DurationMs::from_millis(60_000),
+            Some(min),
+            Some(max),
+            None,
+        )
+        .unwrap(),
         Timestamp::from_millis(NOW),
     )
     .unwrap()

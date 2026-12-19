@@ -167,3 +167,59 @@ fn the_state_is_cheap_to_share() {
     // A handful of pointers.
     assert!(std::mem::size_of::<ApiState>() <= 256);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_state_feeds_its_streams_from_the_engine() {
+    let (handle, store, clock) = engine("node-a");
+    let state = ApiState::new(handle.clone(), store, api_config("node-a", tokens())).unwrap();
+    // Both feeds begin with nothing, at the first cycle they will see
+    // whole, and let a stream fall as far behind as the settings say.
+    for stats in [state.notices.stats(), state.decisions.stats()] {
+        assert_eq!((stats.received, stats.buffered, stats.gaps), (0, 0, 0));
+        assert!(!stats.closed);
+        assert!(stats.floor.is_some_and(|floor| floor >= 1), "{stats:?}");
+    }
+    assert_eq!(state.decisions.stream_buffer(), 1_024);
+    assert_eq!(state.notices.stream_buffer(), 1_024);
+    // Clones of the state read the same feeds.
+    let mut stream = state.clone().decisions.subscribe(None).unwrap();
+
+    state.engine.submit_workload(job("w1", 2)).unwrap();
+    let placed = async {
+        loop {
+            let event = stream.next().await.expect("the feed goes on").expect("no error");
+            if event.item.workload == Some(wid("w1")) && state.engine.explain(&wid("w1")).is_some()
+            {
+                return event;
+            }
+        }
+    };
+    let drive = async {
+        loop {
+            clock.advance(DurationMs::from_millis(200));
+            handle.wake();
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let event = tokio::select! {
+        event = placed => event,
+        () = drive => unreachable!(),
+    };
+    // Tagged with the workload's tenant, read from the store, and with
+    // the cycle that decided it, which the feed can replay from.
+    assert_eq!(event.tenant, Some(common::tenant_id("acme")));
+    assert_eq!(event.cycle, event.item.cycle);
+    let floor = state.decisions.stats().floor.unwrap();
+    assert!(floor <= event.cycle);
+    let mut replayed = state.decisions.subscribe(Some(floor)).unwrap();
+    let first = replayed.next().await.unwrap().unwrap();
+    assert!(first.seq <= event.seq);
+    assert!(state.decisions.subscribe(Some(floor - 1)).is_err());
+
+    // When the engine stops, the feeds end.
+    handle.shutdown().await;
+    until("the feeds are closed", || {
+        state.notices.stats().closed && state.decisions.stats().closed
+    })
+    .await;
+}

@@ -1121,6 +1121,85 @@ async fn the_handle_shows_the_mirror_as_of_the_last_step_and_the_engines_time() 
     let before = SystemClock::shared().now();
     let now = handle.now();
     let after = SystemClock::shared().now();
-    assert!(before <= now && now <= after, "{before:?} {now:?} {after:?}");
+    assert!(
+        before <= now && now <= after,
+        "{before:?} {now:?} {after:?}"
+    );
     handle.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_handle_broadcasts_decisions_as_they_commit_and_says_when_it_stops() {
+    let (store, _) = bootstrapped(2, 2);
+    let (handle, _) = start(&store, "node-a");
+    // Taken between two steps: with the first cycle seen whole.
+    let mut events = handle.subscribe_events();
+    let mut decisions = handle.subscribe_decisions();
+    let stopping = handle.stopping();
+    assert!(!stopping.is_triggered());
+
+    until("it leads", || handle.status().leader).await;
+    for name in ["w1", "w2", "w3"] {
+        handle.submit_workload(wall_job(name, 2)).unwrap();
+    }
+    until("all three are placed", || handle.status().running == 3).await;
+
+    // Every decision the engine explains was broadcast, in the order
+    // the cycles committed, to both receivers alike.
+    let mut placed = Vec::new();
+    let mut last_cycle = 0;
+    while placed.len() < 3 {
+        let record = tokio::time::timeout(Duration::from_secs(20), decisions.recv())
+            .await
+            .expect("a decision in time")
+            .unwrap();
+        assert_eq!(events.decisions.recv().await.unwrap(), record);
+        assert!(record.cycle >= last_cycle);
+        // No cycle before the one the subscription said it sees whole.
+        assert!(
+            record.cycle >= events.from_cycle,
+            "{} < {}",
+            record.cycle,
+            events.from_cycle
+        );
+        last_cycle = record.cycle;
+        if let Some(workload) = &record.workload {
+            if handle.explain(workload).as_ref() == Some(&record) {
+                placed.push(workload.clone());
+            }
+        }
+    }
+    placed.sort();
+    assert_eq!(placed, [wid("w1"), wid("w2"), wid("w3")]);
+    assert!(events.from_cycle >= 1);
+    // The first cycle that ran is the one it named, or a later one.
+    let first = handle.status().last_cycle.unwrap().number;
+    assert!(events.from_cycle <= first);
+
+    // Stopping: the signal fires, and the broadcasts end.
+    handle.shutdown().await;
+    assert!(stopping.is_triggered());
+    stopping.wait().await;
+    loop {
+        match decisions.recv().await {
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    assert!(matches!(
+        handle.subscribe_decisions().recv().await,
+        Err(tokio::sync::broadcast::error::RecvError::Closed)
+    ));
+    // Triggering the signal a caller holds does not stop an engine.
+    let (other, _) = start(&store, "node-b");
+    other.stopping().trigger();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    other.submit_workload(wall_job("w4", 1)).unwrap();
+    // Dropping the last handle does, and the signal says so.
+    let signal = other.stopping();
+    drop(other);
+    tokio::time::timeout(Duration::from_secs(20), signal.wait())
+        .await
+        .expect("the signal of an engine nobody holds");
 }

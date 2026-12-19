@@ -63,7 +63,8 @@ pub use crate::clock::{FixedClock, ManualClock, SharedClock, SystemClock};
 pub use crate::commit::{build_txn, commit_cycle, CommitReport};
 pub use crate::config::EngineConfig;
 pub use crate::engine::{
-    open_store, Engine, EngineCore, EngineHandle, EngineStatus, MirrorView, StepReport,
+    open_store, DecisionBroadcast, Engine, EngineCore, EngineEvents, EngineHandle, EngineStatus,
+    MirrorView, StepReport,
 };
 pub use crate::leader::{reap, Elector, LeaderRecord, LeaderState};
 pub use crate::lifecycle_driver::{
