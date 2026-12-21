@@ -64,7 +64,7 @@ use topsched_engine::topsched_core::prelude::Notice;
 use topsched_engine::topsched_store::KvStore;
 use topsched_engine::{
     init_tracing, install_signal_handlers, open_store, Engine, EngineError, NoticeId, NoticeSink,
-    Shutdown, ShutdownReport, SystemClock,
+    SharedClock, Shutdown, ShutdownReport, SystemClock,
 };
 
 use crate::config::{ApiConfig, ConfigError};
@@ -179,6 +179,23 @@ impl ApiServer {
     ///
     /// As [`start`](Self::start).
     pub fn start_on(config: ApiConfig, store: Arc<dyn KvStore>) -> Result<ApiServerHandle> {
+        Self::start_with(config, store, SystemClock::shared())
+    }
+
+    /// As [`start_on`](Self::start_on), with the engine on `clock`
+    /// instead of the wall clock: for a runtime embedded in a test,
+    /// whose time moves when the test says. With a clock that is not
+    /// the wall clock, wake the engine after moving it:
+    /// [`EngineHandle::wake`](topsched_engine::EngineHandle::wake).
+    ///
+    /// # Errors
+    ///
+    /// As [`start`](Self::start).
+    pub fn start_with(
+        config: ApiConfig,
+        store: Arc<dyn KvStore>,
+        clock: SharedClock,
+    ) -> Result<ApiServerHandle> {
         Self::check(&config)?;
         let grpc_addr = config.grpc_socket_addr()?;
         let http_addr = config.http_socket_addr()?;
@@ -187,7 +204,7 @@ impl ApiServer {
         let engine = Engine::start(
             config.engine.clone(),
             Arc::clone(&store),
-            SystemClock::shared(),
+            clock,
             Arc::new(NoSink),
         )?;
         let node = config.engine.node_id.clone();
@@ -406,6 +423,40 @@ impl ApiServerHandle {
     #[must_use]
     pub fn failure(&self) -> Option<String> {
         self.inner.failure.get()
+    }
+
+    /// Stops the server the way a crash would, as far as one process
+    /// can do that to itself: both servers and the engine are aborted
+    /// where they stand, as [`EngineHandle::abort`] does it. Nothing is
+    /// drained and nothing handed over: requests in flight get no
+    /// answer, streams break off, and the engine keeps its lease until
+    /// it runs out.
+    ///
+    /// Connections that were open are closed by tasks of their own,
+    /// shortly after the call returns. For tests of what follows a
+    /// crash.
+    ///
+    /// [`EngineHandle::abort`]: topsched_engine::EngineHandle::abort
+    pub async fn abort(&self) {
+        let inner = &self.inner;
+        let tasks: Vec<_> = inner
+            .tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for (_, task) in &tasks {
+            task.abort();
+        }
+        inner.state.engine.abort().await;
+        // What the connections still serve ends with them.
+        inner.state.lifecycle.drain();
+        inner.accepting.trigger();
+        inner.state.lifecycle.cut_requests();
+        inner.state.lifecycle.end_streams();
+        for (_, task) in tasks {
+            let _ = task.await;
+        }
     }
 
     /// Stops the server, in the five steps of the

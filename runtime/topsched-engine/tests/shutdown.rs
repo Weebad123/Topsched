@@ -765,3 +765,64 @@ fn the_random_shutdowns_cover_clean_and_unclean_runs() {
         assert_eq!(measured.tasks, measured.joined + measured.timed_out);
     }
 }
+
+// ---------------------------------------------------------------------
+// Abort: stopping the way a crash would
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn abort_all_cuts_tasks_where_they_stand_and_triggers_nothing() {
+    let shutdown = Shutdown::new();
+    let did = Arc::new(AtomicUsize::new(0));
+    for _ in 0..3 {
+        // A task that would do something on the signal.
+        let (stop, did) = (shutdown.clone(), did.clone());
+        shutdown.register(
+            "waits",
+            tokio::spawn(async move {
+                stop.wait().await;
+                did.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+    }
+    assert_eq!(shutdown.task_count(), 3);
+    assert_eq!(shutdown.abort_all().await, 3);
+    // Gone, without the signal, and without having done what they
+    // would have done on it.
+    assert_eq!(shutdown.task_count(), 0);
+    assert!(!shutdown.is_triggered());
+    assert_eq!(did.load(Ordering::SeqCst), 0);
+    // Nothing is left to abort, or to wait for.
+    assert_eq!(shutdown.abort_all().await, 0);
+    shutdown.trigger();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(did.load(Ordering::SeqCst), 0);
+    assert!(shutdown.join_all(ms(0)).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_plan_that_is_aborted_runs_no_stage() {
+    let plan = ShutdownPlan::engine();
+    let did = Arc::new(Mutex::new(Vec::new()));
+    for name in ENGINE_STAGES {
+        let stage = plan.stage(name).unwrap().clone();
+        let (stop, did) = (stage.clone(), did.clone());
+        stage.register(
+            "task",
+            tokio::spawn(async move {
+                stop.wait().await;
+                did.lock().unwrap().push(name);
+            }),
+        );
+    }
+    assert_eq!(plan.abort().await, ENGINE_STAGES.len());
+    for name in ENGINE_STAGES {
+        let stage = plan.stage(name).unwrap();
+        assert!(!stage.is_triggered(), "{name}");
+        assert_eq!(stage.task_count(), 0, "{name}");
+    }
+    // A run after it finds nothing to stop, and nothing was done.
+    let report = plan.run(ms(100)).await;
+    assert!(report.is_empty(), "{report:?}");
+    assert!(did.lock().unwrap().is_empty());
+}

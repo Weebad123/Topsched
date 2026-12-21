@@ -284,7 +284,8 @@ async fn the_administrator_in_core_types() {
     // Bootstrapped already: nothing to write.
     let (revision, changed) = admin.bootstrap(&cluster()).await.unwrap();
     assert!(!changed);
-    assert_eq!(revision, server.store.current_revision());
+    // The engine writes too, so the store may have moved on since.
+    assert!(revision > Revision::ZERO && revision <= server.store.current_revision());
     let mut wrong = cluster();
     wrong.projects.clear();
     let error = admin.bootstrap(&wrong).await.unwrap_err();

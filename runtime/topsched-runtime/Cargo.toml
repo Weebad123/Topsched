@@ -1,6 +1,6 @@
 [package]
 name = "topsched-runtime"
-description = "The runtime layer of topsched behind one crate: the store, the engine, the wire format and the API, with a typed client and, to come, an embedded runtime."
+description = "The runtime layer of topsched behind one crate: the store, the engine, the wire format and the API, with a typed client, an embedded runtime and test fixtures."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,11 @@ topsched-api = { path = "../topsched-api" }
 # The client: gRPC over a channel of its own, with TLS.
 tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "tls-ring"], optional = true }
 tokio = { version = "1", default-features = false, features = ["time"], optional = true }
+# The embedded runtime and the fixtures: the event log as JSON lines,
+# a policy as TOML, the hash of the runtime's own token.
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+toml = { version = "1", optional = true }
 futures-core = { version = "0.3", default-features = false, optional = true }
 futures-util = { version = "0.3", default-features = false, optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
@@ -31,10 +36,23 @@ client = [
     "dep:serde",
     "dep:thiserror",
 ]
-# `embedded`: store, engine and API in one process. To come.
-embedded = []
-# `testing`: fixtures for the runtime layer's integration tests. To come.
-testing = []
+# `embedded`: store, engine and API in one process, stepped by hand or
+# live on loopback sockets.
+embedded = [
+    "testing",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:tokio",
+    "tokio/macros",
+    "tokio/rt",
+    "tokio/sync",
+]
+# `testing`: fixtures for tests of the runtime layer, and the agent
+# that stands in for the world outside the scheduler.
+testing = ["dep:serde", "dep:toml"]
+# `redb`: the embedded runtime on a redb database file.
+redb = ["topsched-engine/redb", "topsched-store/redb"]
 
 [dev-dependencies]
 # The client's tests serve the API on loopback sockets, behind a layer
@@ -53,6 +71,22 @@ tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "router", "transport", "tls-ring"] }
 tower-layer = "0.3"
 tower-service = "0.3"
+
+[[test]]
+name = "embedded_stepped"
+required-features = ["embedded"]
+
+[[test]]
+name = "embedded_determinism"
+required-features = ["embedded"]
+
+[[test]]
+name = "embedded_scale"
+required-features = ["embedded"]
+
+[[test]]
+name = "embedded_live"
+required-features = ["embedded", "client", "redb"]
 
 [[test]]
 name = "client"

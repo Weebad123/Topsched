@@ -182,6 +182,26 @@ impl Shutdown {
         self.join_until(deadline_after(grace)).await
     }
 
+    /// Aborts every registered task where it stands, without
+    /// triggering: a task that waits for the signal never gets to do
+    /// what it would have done on it. The tasks are given
+    /// [`ABORT_SETTLE`] to be gone before the call returns, and are
+    /// taken off the list. Returns how many there were.
+    pub async fn abort_all(&self) -> usize {
+        let tasks = std::mem::take(&mut *self.lock());
+        for (_, task) in &tasks {
+            task.abort();
+        }
+        let count = tasks.len();
+        let settle = Instant::now() + ABORT_SETTLE;
+        for (_, task) in tasks {
+            if tokio::time::timeout_at(settle, task).await.is_err() {
+                break;
+            }
+        }
+        count
+    }
+
     async fn join_until(&self, deadline: Instant) -> ShutdownReport {
         let tasks = std::mem::take(&mut *self.lock());
         let mut report = ShutdownReport::default();
@@ -332,6 +352,24 @@ impl ShutdownPlan {
     /// The names of the stages, in the order they stop.
     pub fn stage_names(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
         self.stages.iter().map(|(name, _)| name.as_str())
+    }
+
+    /// Aborts the tasks of every stage, as [`Shutdown::abort_all`]
+    /// does, and triggers none: nothing is stopped in order and
+    /// nothing a stage does on its signal is done. Returns how many
+    /// tasks there were.
+    pub async fn abort(&self) -> usize {
+        // All of them first, so that none sees another go.
+        let mut count = 0;
+        for (_, shutdown) in &self.stages {
+            for (_, task) in shutdown.lock().iter() {
+                task.abort();
+            }
+        }
+        for (_, shutdown) in &self.stages {
+            count += shutdown.abort_all().await;
+        }
+        count
     }
 
     /// Stops the stages in order: triggers a stage, waits for its

@@ -1,0 +1,476 @@
+//! The stepped runtime: what a step does and in which order, what the
+//! agent does to what is placed, and what the views and the log show.
+
+use topsched_runtime::embedded::agent::SignalKind;
+use topsched_runtime::embedded::{
+    AgentBehaviour, DelayRange, EmbeddedError, Event, EventLog, Sender, SteppedRuntime,
+};
+use topsched_runtime::prelude::*;
+use topsched_runtime::testing::{
+    BootstrapBundle, ClusterPreset, TenancyPreset, WorkloadFactory, WorkloadMix,
+};
+
+fn bundle() -> BootstrapBundle {
+    BootstrapBundle::standard(ClusterPreset::HgxSu)
+}
+
+fn runtime(agent: Option<AgentBehaviour>) -> (SteppedRuntime, WorkloadFactory) {
+    let bundle = bundle();
+    let factory = WorkloadFactory::new(&bundle, 1);
+    let runtime = SteppedRuntime::new(bundle, EngineConfig::default(), agent).unwrap();
+    (runtime, factory)
+}
+
+fn ms(ms: u64) -> DurationMs {
+    DurationMs::from_millis(ms)
+}
+
+/// Whether `id` has ended, as the runtime's views have it.
+fn ended(runtime: &SteppedRuntime, id: &WorkloadId) -> bool {
+    runtime.workload(id).is_some_and(|record| !record.is_live())
+}
+
+/// The kinds of the agent's signals in the log, in order.
+fn agent_signals(log: &EventLog) -> Vec<&'static str> {
+    log.signals()
+        .filter(|(from, _)| *from == Sender::Agent)
+        .map(|(_, signal)| signal.kind())
+        .collect()
+}
+
+#[test]
+fn a_workload_is_placed_started_run_and_released() {
+    let (mut runtime, mut factory) = runtime(Some(AgentBehaviour::instant()));
+    assert_eq!(runtime.now(), SteppedRuntime::START);
+    let gang = factory.training(16, 8, 1, Some(ms(5_000))).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    // Handed in, and in the views one step later.
+    assert!(runtime.workload(&id).is_none());
+
+    let placed = runtime
+        .run_until(|runtime| runtime.allocation_of(&id).is_some(), 10, 1_000)
+        .unwrap();
+    assert!(placed.is_some(), "placed within ten steps");
+    assert!(runtime.decided(&id, DecisionKind::Placed) || runtime.explain(&id).is_some());
+    let allocation = runtime.allocation_of(&id).unwrap();
+    assert_eq!(allocation.ranks().len(), 16);
+    assert!(matches!(
+        runtime.workload(&id).unwrap().status,
+        WorkloadStatus::Running { .. }
+    ));
+
+    let done = runtime
+        .run_until(
+            |runtime| ended(runtime, &id) && runtime.live_allocations().count() == 0,
+            60,
+            1_000,
+        )
+        .unwrap();
+    assert!(done.is_some(), "run and released within a minute");
+    assert_eq!(runtime.check(), Vec::<String>::new());
+
+    // Released, and kept for the record.
+    let kept: Vec<AllocationState> = runtime
+        .allocations()
+        .values()
+        .map(Allocation::state)
+        .collect();
+    assert_eq!(kept, [AllocationState::Released]);
+
+    // The agent walked it through its life, in order, once each.
+    assert_eq!(
+        agent_signals(runtime.log()),
+        [
+            "fabric-ready",
+            "bound",
+            "started",
+            "job-finished",
+            "release-confirmed"
+        ]
+    );
+    let stats = runtime.agent().unwrap().stats();
+    assert_eq!(stats.total(), 5);
+    assert_eq!(stats.of(SignalKind::FabricFailed), 0);
+    // It ran for the five seconds it expected to, and not less.
+    let at = |kind: &str| {
+        runtime
+            .log()
+            .entries()
+            .iter()
+            .find(|entry| matches!(&entry.event, Event::Signal { signal, .. } if signal.kind() == kind))
+            .unwrap()
+            .at
+    };
+    let ran = at("job-finished").saturating_sub(at("started"));
+    assert!((5_000..=7_000).contains(&ran.as_millis()), "{ran:?}");
+}
+
+#[test]
+fn a_step_is_the_agent_then_the_engine_then_what_it_did() {
+    let (mut runtime, mut factory) = runtime(Some(AgentBehaviour::instant()));
+    for _ in 0..6 {
+        runtime
+            .submit(factory.training(8, 8, 1, Some(ms(2_000))).unwrap())
+            .unwrap();
+    }
+    runtime.run_for(30_000, 500).unwrap();
+    let log = runtime.log();
+    assert!(log.counts()["notice"] >= 6, "{:?}", log.counts());
+
+    // Within every step: the agent's signals, then the units and the
+    // decisions of the cycle, then the notices.
+    let rank = |event: &Event| match event {
+        Event::Submission { .. } => 0,
+        Event::Signal {
+            from: Sender::Agent,
+            ..
+        } => 1,
+        Event::Unit { .. } => 2,
+        Event::Decision(_) | Event::Lost { .. } => 3,
+        Event::Notice { .. } => 4,
+        Event::Signal {
+            from: Sender::Caller,
+            ..
+        } => 0,
+    };
+    for pair in log.entries().windows(2) {
+        assert!(pair[0].step <= pair[1].step, "steps go on");
+        assert!(pair[0].at <= pair[1].at, "time goes on");
+        if pair[0].step == pair[1].step && pair[0].step > 0 {
+            assert!(rank(&pair[0].event) <= rank(&pair[1].event), "{pair:?}");
+        }
+    }
+    // One time a step: the clock does not move in one.
+    let mut times = std::collections::BTreeMap::new();
+    for entry in log.entries().iter().filter(|entry| entry.step > 0) {
+        assert_eq!(*times.entry(entry.step).or_insert(entry.at), entry.at);
+    }
+
+    // A notice of one step is answered by the agent in a later one,
+    // never the same: the agent ticks before the engine steps.
+    let mut asked = std::collections::BTreeMap::new();
+    for entry in log.entries() {
+        match &entry.event {
+            Event::Notice {
+                notice: Notice::ReleaseRequested { allocation },
+                ..
+            } => {
+                asked.insert(allocation.clone(), entry.step);
+            }
+            Event::Signal {
+                signal: Signal::ReleaseConfirmed { allocation },
+                ..
+            } => {
+                let step = asked
+                    .get(allocation)
+                    .expect("asked for before it is confirmed");
+                assert_eq!(entry.step, step + 1, "confirmed in the very next step");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(asked.len(), 6);
+}
+
+#[test]
+fn without_an_agent_nothing_starts_until_the_signals_are_sent_by_hand() {
+    let (mut runtime, mut factory) = runtime(None);
+    assert!(runtime.agent().is_none());
+    let gang = factory.training(8, 8, 1, None).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    runtime.run_for(20_000, 1_000).unwrap();
+    let allocation = runtime.allocation_of(&id).expect("placed").clone();
+    assert_eq!(allocation.state(), AllocationState::Committed);
+
+    let state = |runtime: &SteppedRuntime| runtime.allocation_of(&id).map(Allocation::state);
+    let a = allocation.id().clone();
+    for (signal, after) in [
+        (
+            Signal::FabricReady {
+                allocation: a.clone(),
+            },
+            AllocationState::FabricReady,
+        ),
+        (
+            Signal::Bound {
+                allocation: a.clone(),
+            },
+            AllocationState::Bound,
+        ),
+        (
+            Signal::Started {
+                allocation: a.clone(),
+            },
+            AllocationState::Running,
+        ),
+        (
+            Signal::JobFinished {
+                workload: id.clone(),
+            },
+            AllocationState::Releasing,
+        ),
+    ] {
+        runtime.push_signal(signal).unwrap();
+        runtime.run_for(2_000, 1_000).unwrap();
+        assert_eq!(state(&runtime), Some(after));
+    }
+    runtime
+        .push_signal(Signal::ReleaseConfirmed { allocation: a })
+        .unwrap();
+    runtime.run_for(2_000, 1_000).unwrap();
+    assert_eq!(state(&runtime), None);
+    assert_eq!(
+        runtime
+            .allocations()
+            .get(allocation.id())
+            .map(Allocation::state),
+        Some(AllocationState::Released)
+    );
+    assert!(ended(&runtime, &id));
+    assert_eq!(runtime.check(), Vec::<String>::new());
+    // Every signal in the log is the caller's.
+    assert_eq!(runtime.log().signals().count(), 5);
+    assert!(runtime
+        .log()
+        .signals()
+        .all(|(from, _)| from == Sender::Caller));
+}
+
+#[test]
+fn a_fabric_that_always_fails_rolls_every_allocation_back() {
+    let behaviour = AgentBehaviour {
+        fabric_failure_bp: 10_000,
+        ..AgentBehaviour::instant()
+    };
+    let (mut runtime, mut factory) = runtime(Some(behaviour));
+    let gang = factory.training(8, 8, 1, Some(ms(1_000))).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    runtime.run_for(20_000, 1_000).unwrap();
+
+    let stats = runtime.agent().unwrap().stats();
+    assert!(stats.of(SignalKind::FabricFailed) >= 1);
+    assert_eq!(stats.of(SignalKind::FabricReady), 0);
+    assert_eq!(stats.of(SignalKind::Started), 0);
+    assert!(runtime
+        .log()
+        .decisions()
+        .any(|record| record.kind == DecisionKind::RolledBack
+            && record.workload.as_ref() == Some(&id)));
+    // It never ran, so it never finished.
+    assert!(!agent_signals(runtime.log()).contains(&"job-finished"));
+    assert_eq!(runtime.check(), Vec::<String>::new());
+}
+
+#[test]
+fn what_is_refused_is_an_error_and_is_not_in_the_log() {
+    let (mut runtime, mut factory) = runtime(None);
+    let gang = factory.training(8, 8, 1, None).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang.clone()).unwrap();
+    let twice = runtime.submit(gang).unwrap_err();
+    assert!(
+        matches!(&twice, EmbeddedError::Engine(EngineError::Refused(why)) if why.contains("already exists")),
+        "{twice}"
+    );
+    let unknown = runtime.withdraw(&"nobody".parse().unwrap()).unwrap_err();
+    assert!(matches!(
+        unknown,
+        EmbeddedError::Engine(EngineError::Refused(_))
+    ));
+    assert_eq!(runtime.log().len(), 1);
+
+    // A workload that waits is withdrawn by the next cycle.
+    runtime.withdraw(&id).unwrap();
+    runtime.run_for(3_000, 1_000).unwrap();
+    assert!(ended(&runtime, &id));
+    assert!(runtime.decided(&id, DecisionKind::Withdrawn));
+    assert!(runtime.withdraw(&id).is_err(), "it has ended");
+    assert_eq!(runtime.log().counts()["submission"], 1);
+    assert_eq!(runtime.log().signals().count(), 1);
+}
+
+#[test]
+fn run_until_and_run_for_step_and_move_the_clock_in_turns() {
+    let (mut runtime, _) = runtime(None);
+    // Held from the start: no step.
+    assert_eq!(runtime.run_until(|_| true, 10, 1_000).unwrap(), Some(0));
+    assert_eq!((runtime.steps(), runtime.now()), (0, SteppedRuntime::START));
+    // Never: every step taken, and the clock moved after each.
+    assert_eq!(runtime.run_until(|_| false, 7, 250).unwrap(), None);
+    assert_eq!(runtime.steps(), 7);
+    assert_eq!(runtime.now(), Timestamp::from_millis(1_000_000 + 7 * 250));
+    // After a number of steps.
+    let after = runtime
+        .run_until(|runtime| runtime.steps() >= 10, 100, 1)
+        .unwrap();
+    assert_eq!(after, Some(3));
+    // Holding only after the last step counts.
+    assert_eq!(
+        runtime
+            .run_until(|runtime| runtime.steps() >= 12, 2, 1)
+            .unwrap(),
+        Some(2)
+    );
+
+    // For a time: a step every 400 ms of 1 000 is three steps, the
+    // last of them 200 ms before the end.
+    let before = runtime.now();
+    let summary = runtime.run_for(1_000, 400).unwrap();
+    assert_eq!(summary.steps, 3);
+    assert_eq!(runtime.now().saturating_sub(before), ms(1_000));
+    assert_eq!(runtime.run_for(0, 400).unwrap().steps, 0);
+    assert_eq!(runtime.run_for(3, 0).unwrap().steps, 3);
+    assert_eq!(runtime.advance(5), runtime.now());
+}
+
+#[test]
+fn the_views_are_the_engines_mirror_and_agree_with_the_store() {
+    let (mut runtime, mut factory) = runtime(Some(AgentBehaviour::default()));
+    for _ in 0..40 {
+        runtime
+            .submit(factory.random(WorkloadMix::default()))
+            .unwrap();
+    }
+    for _ in 0..40 {
+        runtime.run_for(1_000, 250).unwrap();
+        assert_eq!(runtime.check(), Vec::<String>::new());
+        let view = runtime.mirror_view();
+        assert_eq!(view.revision(), runtime.engine().mirror().revision);
+        assert_eq!(
+            view.snapshot.allocations().len(),
+            runtime.allocations().len()
+        );
+        // No GPU is in two allocations that hold GPUs.
+        let mut gpus = std::collections::BTreeSet::new();
+        for allocation in runtime.live_allocations() {
+            for gpu in allocation.gpus() {
+                assert!(gpus.insert(gpu), "GPU {gpu} is allocated twice");
+            }
+        }
+        assert!(gpus.len() <= 256);
+    }
+    assert!(runtime.store().current_revision() >= runtime.engine().mirror().revision);
+    assert!(runtime.steps() == 160 && runtime.log().len() > 200);
+}
+
+#[test]
+fn a_random_load_runs_dry() {
+    // Training gangs only, that run a few seconds each: all of them
+    // end, and the cluster is empty again.
+    let behaviour = AgentBehaviour {
+        fabric_delay_ms: DelayRange::new(10, 300),
+        ..AgentBehaviour::default().with_seed(5)
+    };
+    let (mut runtime, mut factory) = runtime(Some(behaviour));
+    let mix = WorkloadMix {
+        training: 1,
+        inference: 0,
+        runtime_ms: (1_000, 8_000),
+        ..WorkloadMix::default()
+    };
+    let ids: Vec<WorkloadId> = (0..60)
+        .map(|_| {
+            let workload = factory.random(mix.clone());
+            let id = workload.id().clone();
+            runtime.submit(workload).unwrap();
+            id
+        })
+        .collect();
+    let dry = runtime
+        .run_until(
+            |runtime| {
+                ids.iter().all(|id| ended(runtime, id)) && runtime.live_allocations().count() == 0
+            },
+            2_000,
+            500,
+        )
+        .unwrap();
+    assert!(dry.is_some(), "{:?}", runtime.log().counts());
+    assert_eq!(runtime.check(), Vec::<String>::new());
+    let agent = runtime.agent().unwrap();
+    assert_eq!(agent.pending(), 0);
+    // Every one finished, once.
+    assert_eq!(agent.stats().of(SignalKind::JobFinished), 60);
+    println!(
+        "stepped: 60 gangs ran dry in {} steps; {:?}; agent sent {}",
+        runtime.steps(),
+        runtime.log().counts(),
+        agent.stats().total()
+    );
+}
+
+#[test]
+fn the_log_reads_back_as_it_was_written() {
+    let (mut runtime, mut factory) = runtime(Some(AgentBehaviour::default()));
+    for _ in 0..30 {
+        runtime
+            .submit(factory.random(WorkloadMix::default()))
+            .unwrap();
+    }
+    runtime.run_for(30_000, 500).unwrap();
+    let log = runtime.log();
+    let text = log.to_json_lines();
+    // One entry a line, each a JSON object with the three fields.
+    assert_eq!(text.lines().count(), log.len());
+    assert!(text.ends_with('\n'));
+    for line in text.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).unwrap();
+        let object = value.as_object().unwrap();
+        assert_eq!(
+            object.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["at", "event", "step"]
+        );
+    }
+    let back = EventLog::from_json_lines(&text).unwrap();
+    assert_eq!(&back, log);
+    assert_eq!(back.to_json_lines(), text);
+    let mut written = Vec::new();
+    log.write_json_lines(&mut written).unwrap();
+    assert_eq!(written, text.as_bytes());
+    // Every kind of event is there.
+    let counts = log.counts();
+    for kind in ["submission", "signal", "unit", "notice", "decision"] {
+        assert!(
+            counts.get(kind).copied().unwrap_or(0) > 0,
+            "{kind}: {counts:?}"
+        );
+    }
+    assert!(!counts.contains_key("lost"));
+    assert_eq!(counts["submission"], 30);
+    assert!(EventLog::from_json_lines("{\"step\":1}\n").is_err());
+    assert!(EventLog::from_json_lines("\n\n").unwrap().is_empty());
+}
+
+#[test]
+fn every_small_preset_runs_a_workload_of_its_own_gpus() {
+    for cluster in [
+        ClusterPreset::Tiny,
+        ClusterPreset::HgxSu,
+        ClusterPreset::Nvl72Su,
+        ClusterPreset::Nvl72Two,
+    ] {
+        let bundle =
+            BootstrapBundle::new(cluster, TenancyPreset::Standard, PolicyConfig::default());
+        let mut factory = WorkloadFactory::new(&bundle, 2);
+        let mut runtime = SteppedRuntime::new(
+            bundle,
+            EngineConfig::default(),
+            Some(AgentBehaviour::instant()),
+        )
+        .unwrap();
+        let per_node = cluster.gpus_per_node();
+        let gang = factory
+            .training(per_node * 2, per_node, 1, Some(ms(2_000)))
+            .unwrap();
+        let id = gang.id().clone();
+        runtime.submit(gang).unwrap();
+        let done = runtime
+            .run_until(|runtime| ended(runtime, &id), 60, 1_000)
+            .unwrap();
+        assert!(done.is_some(), "{cluster:?}: {:?}", runtime.explain(&id));
+        assert_eq!(runtime.check(), Vec::<String>::new(), "{cluster:?}");
+    }
+}

@@ -1494,4 +1494,26 @@ impl EngineHandle {
     pub async fn shutdown(&self) -> ShutdownReport {
         self.plan.run(self.shared.config.shutdown_grace).await
     }
+
+    /// Stops the engine the way a crash would, as far as one process
+    /// can do that to itself: its tasks are aborted where they stand.
+    /// Nothing is handed over: **the leadership is not given up**, so
+    /// another engine leads only once the lease has run out, and the
+    /// store is left as the last commit left it.
+    ///
+    /// A step under way cannot be cut and is waited for; no step
+    /// starts after the call returns. Subscribers are told their
+    /// streams have ended, and the handles take no more work. For
+    /// tests of what follows a crash.
+    pub async fn abort(&self) {
+        self.shared.stopping.store(true, Ordering::SeqCst);
+        self.plan.abort().await;
+        self.shared.inbox.close();
+        self.shared.notices.close();
+        self.shared.decisions.close();
+        // The step the loop had started, if any, runs on a thread of
+        // its own: it has the core until it is done.
+        let shared = self.shared.clone();
+        let _ = tokio::task::spawn_blocking(move || drop(shared.core())).await;
+    }
 }
