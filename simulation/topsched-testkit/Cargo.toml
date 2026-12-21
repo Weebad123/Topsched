@@ -1,5 +1,6 @@
 [package]
 name = "topsched-testkit"
+description = "The shared testing toolkit of topsched: repeatable randomness, proptest strategies, scalable generators and small hand-built fixtures."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,4 +9,17 @@ publish.workspace = true
 [dependencies]
 topsched-model = { path = "../../core/topsched-model" }
 topsched-topology = { path = "../../core/topsched-topology" }
+# The whole scheduling core: the seed derivation and the generator the
+# randomness is built on, the snapshot, the policy and the signals.
+topsched-core = { path = "../../core/topsched-core" }
+# The cluster presets and the standard tenancy, which the strategies
+# take rather than define a second time.
+topsched-runtime = { path = "../../runtime/topsched-runtime", default-features = false, features = ["testing"] }
 topsched-simulator = { path = "../topsched-simulator" }
+# The strategies are proptest strategies: part of the crate's interface.
+proptest = "1.12.0"
+thiserror = "2"
+
+[dev-dependencies]
+serde = "1"
+serde_json = "1"

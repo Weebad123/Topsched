@@ -1,9 +1,172 @@
+//! The shared testing toolkit of topsched.
+//!
+//! Everything above the runtime layer tests with the same tools: the
+//! simulator, the benchmarks, the command-line tools and whatever is
+//! integrated later. This crate is where those tools live.
+//!
+//! | Module | Contents |
+//! | --- | --- |
+//! | [`seed`] | Repeatable randomness: [`Seed`], which is printed with every failure and read back from the environment; [`Rng`], a generator with the draws tests need; and [`ReproLine`], the command that runs a failed test again. |
+//! | [`strategies`] | [proptest](mod@proptest) strategies for the core's types: valid by construction, and shrinking toward small values. |
+//! | `gen` | Generators that scale: topologies, workload streams, faults. To come. |
+//! | `fixtures` | Small clusters built by hand. To come. |
+//! | `golden` | Golden files. To come. |
+//! | `invariants` | Checks of what must always hold. To come. |
+//!
+//! # Randomness that can be repeated
+//!
+//! Nothing in this crate reads a clock or the system's entropy. Every
+//! random choice comes from a [`Seed`]: the same seed, the same
+//! choices, on every run and every platform. A test takes its seed
+//! from the environment if one is set there and from a default
+//! otherwise, and prints it when it fails:
+//!
+//! ```
+//! use topsched_testkit::{ReproLine, Rng, Seed};
+//!
+//! let seed = Seed::from_env_or(&["TOPSCHED_SEED"], Seed::new(42));
+//! let mut rng = Rng::new(seed.derive("arrivals"));
+//! let gpus = rng.range_inclusive(1, 64);
+//! assert!((1..=64).contains(&gpus), "{}", ReproLine::new(seed, "arrivals", "my-crate"));
+//! ```
+//!
+//! # Errors
+//!
+//! What can fail returns [`TestkitError`].
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+#![deny(rustdoc::broken_intra_doc_links)]
+#![warn(missing_debug_implementations, rust_2018_idioms)]
+#![warn(clippy::all)]
+
+use thiserror::Error;
+
+use topsched_model::error::ModelError;
+use topsched_topology::TopologyError;
+
+pub mod seed;
 pub mod strategies;
+
+#[allow(missing_docs)]
 pub mod fixtures;
-pub mod golden;
+#[allow(missing_docs)]
 pub mod gen;
+#[allow(missing_docs)]
+pub mod golden;
+#[allow(missing_docs)]
 pub mod invariants;
 
+pub use topsched_core;
 pub use topsched_model;
-pub use topsched_topology;
+pub use topsched_runtime;
 pub use topsched_simulator;
+pub use topsched_topology;
+
+pub use crate::seed::{ReproLine, Rng, Seed};
+
+/// Why the testkit could not do what it was asked.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum TestkitError {
+    /// A generator was given parameters it cannot meet; says which and
+    /// why. Nothing was generated.
+    #[error("unsatisfiable: {0}")]
+    Unsatisfiable(String),
+
+    /// The model refused a value.
+    #[error(transparent)]
+    Model(#[from] ModelError),
+
+    /// A topology could not be built.
+    #[error(transparent)]
+    Topology(#[from] TopologyError),
+
+    /// A file could not be read or written; says which and why.
+    #[error("i/o: {0}")]
+    Io(String),
+
+    /// A golden file is missing, cannot be read, or differs from what
+    /// was produced; says which and how.
+    #[error("golden file: {0}")]
+    Golden(String),
+}
+
+impl From<std::io::Error> for TestkitError {
+    /// The error's text: an [`std::io::Error`] is neither `Clone` nor
+    /// `Eq`, which a [`TestkitError`] is.
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
+}
+
+/// The result of a testkit operation.
+pub type Result<T> = core::result::Result<T, TestkitError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use topsched_core::topology::generators::{FatTreeParams, GeneratorSpec};
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        let cases = [
+            (
+                TestkitError::Unsatisfiable("8 GPUs of 4 free".into()),
+                "unsatisfiable: 8 GPUs of 4 free",
+            ),
+            (
+                TestkitError::Io("cluster.json: not found".into()),
+                "i/o: cluster.json: not found",
+            ),
+            (
+                TestkitError::Golden("plan.json differs at line 3".into()),
+                "golden file: plan.json differs at line 3",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn model_and_topology_errors_pass_through() {
+        fn model() -> Result<()> {
+            "Not A Name".parse::<topsched_model::ids::WorkloadId>()?;
+            Ok(())
+        }
+        fn topology() -> Result<()> {
+            let odd = GeneratorSpec::FatTree(FatTreeParams {
+                k: 3,
+                ..FatTreeParams::default()
+            });
+            topsched_topology::generators::generate(&odd)?;
+            Ok(())
+        }
+        let model = model().unwrap_err();
+        assert!(
+            matches!(&model, TestkitError::Model(ModelError::InvalidId { .. })),
+            "{model}"
+        );
+        // Transparent: the text is the model's own.
+        let inner = "Not A Name"
+            .parse::<topsched_model::ids::WorkloadId>()
+            .unwrap_err();
+        assert_eq!(model.to_string(), inner.to_string());
+        let topology = topology().unwrap_err();
+        assert!(matches!(topology, TestkitError::Topology(_)), "{topology}");
+    }
+
+    #[test]
+    fn an_io_error_keeps_its_text() {
+        let missing = std::fs::read("/nonexistent/topsched-testkit").unwrap_err();
+        let text = missing.to_string();
+        assert_eq!(TestkitError::from(missing), TestkitError::Io(text));
+    }
+
+    #[test]
+    fn errors_are_send_sync_and_std_errors() {
+        fn check<E: std::error::Error + Send + Sync + Clone + 'static>() {}
+        check::<TestkitError>();
+    }
+}

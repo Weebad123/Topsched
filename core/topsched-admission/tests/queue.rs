@@ -572,6 +572,39 @@ fn attempts_and_checks_are_recorded_on_the_entry() {
 }
 
 #[test]
+fn a_running_workload_holds_what_it_is_set_to_hold() {
+    let queues = two_queues();
+    let mut state = QueueState::new();
+    let waiting = pending("w", &spec_in("a", 4, 0), &queues);
+    state.submit(waiting.clone()).unwrap();
+    let id = wid("w");
+    // Only a workload that runs holds anything.
+    assert_eq!(
+        state.set_held(&id, 2),
+        Err(AdmissionError::UnknownWorkload(id.clone()))
+    );
+    state.start(&id, run(&waiting, 1_000)).unwrap();
+    let before = state.running()[&id].clone();
+
+    // Resized up, and down: the entry says so, and nothing else of it
+    // changes.
+    state.set_held(&id, 6).unwrap();
+    assert_eq!(state.running()[&id].gpus, 6);
+    state.set_held(&id, 2).unwrap();
+    let after = &state.running()[&id];
+    assert_eq!(after.gpus, 2);
+    // It has borrowed no more than it holds.
+    assert!(after.borrowed <= 2);
+    assert_eq!(
+        (&after.allocation, &after.queue, after.started_at),
+        (&before.allocation, &before.queue, before.started_at)
+    );
+    assert_indexed(&state);
+    // What it holds is what its run is charged for.
+    assert_eq!(state.finish(&id, at(11_000)).unwrap().entry.gpus, 2);
+}
+
+#[test]
 fn a_workload_starts_runs_and_finishes() {
     let queues = two_queues();
     let mut state = QueueState::new();

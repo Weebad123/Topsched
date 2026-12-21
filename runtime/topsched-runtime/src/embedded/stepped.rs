@@ -713,6 +713,13 @@ impl SteppedRuntime {
         &self.log
     }
 
+    /// Takes the log so far out of the runtime, which goes on with an
+    /// empty one: for a run too long to keep all of in memory, whose
+    /// log is written out, or looked at and let go, in parts.
+    pub fn take_log(&mut self) -> EventLog {
+        std::mem::take(&mut self.log)
+    }
+
     /// The store.
     #[must_use]
     pub fn store(&self) -> &Arc<MemoryStore> {

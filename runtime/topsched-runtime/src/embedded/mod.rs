@@ -21,7 +21,7 @@ pub mod stepped;
 
 pub use self::agent::{AgentBehaviour, AgentEvent, AgentStats, AutoAgent, DelayRange, SignalKind};
 #[cfg(feature = "embedded")]
-pub use self::live::{LiveClock, LiveConfig, LiveRuntime, LiveStore};
+pub use self::live::{LiveClock, LiveConfig, LiveRuntime, LiveStore, WriteStats};
 #[cfg(feature = "embedded")]
 pub use self::stepped::{Entry, Event, EventLog, RunSummary, Sender, SteppedRuntime};
 

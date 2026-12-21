@@ -22,7 +22,7 @@
 //! | --- | --- | --- |
 //! | [`client`] | `client`, on by default | [`RuntimeClient`](client::RuntimeClient): a typed client of the gRPC API, in core types, with retries that are safe and streams that resume. |
 //! | `embedded` | `embedded` | Store, engine and API in one process: `SteppedRuntime`, deterministic and stepped by hand, and `LiveRuntime`, with real servers on loopback sockets. Its `AutoAgent`, which stands in for the world outside the scheduler, is there with `testing` alone too. |
-//! | `testing` | `testing` | Fixtures for tests of the runtime layer: clusters, tenants and seeded workloads. |
+//! | `testing` | `testing` | Fixtures for tests of the runtime layer: clusters, tenants and seeded workloads. The feature brings `embedded` with it. |
 //!
 //! The feature `redb` lets an embedded runtime keep its state in a
 //! redb database file.

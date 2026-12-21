@@ -88,6 +88,7 @@ impl Books {
                 QueueOp::Finish { workload, at } => drop(self.queues.finish(workload, *at)?),
                 QueueOp::Requeue { workload, at } => drop(self.queues.requeue(workload, *at)?),
                 QueueOp::Withdraw { workload } => drop(self.queues.withdraw(workload)?),
+                QueueOp::Resize { workload, gpus } => self.queues.set_held(workload, *gpus)?,
                 QueueOp::SetCheck {
                     workload,
                     check,

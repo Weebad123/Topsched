@@ -258,11 +258,18 @@ fn a_spare_is_chosen_by_position_then_by_nvlink_domain_then_by_id() {
     // The failed GPU is given up, and the queue holds one fewer.
     assert_eq!(
         unit.queue_ops,
-        vec![QueueOp::ReleaseQuota {
-            queue: qid("a"),
-            model: H100,
-            gpus: 1
-        }]
+        vec![
+            QueueOp::ReleaseQuota {
+                queue: qid("a"),
+                model: H100,
+                gpus: 1
+            },
+            // The workload's entry says what it holds now.
+            QueueOp::Resize {
+                workload: wid("w"),
+                gpus: 6
+            }
+        ]
     );
     assert!(bed.working.occupancy(gpu(2)).is_free());
     assert_eq!(bed.quota.in_use(&qid("a"), &H100), 6);
@@ -529,11 +536,18 @@ fn a_failed_spare_is_dropped() {
     assert!(unit.notices.is_empty());
     assert_eq!(
         unit.queue_ops,
-        vec![QueueOp::ReleaseQuota {
-            queue: qid("a"),
-            model: H100,
-            gpus: 1
-        }]
+        vec![
+            QueueOp::ReleaseQuota {
+                queue: qid("a"),
+                model: H100,
+                gpus: 1
+            },
+            // The workload's entry says what it holds now.
+            QueueOp::Resize {
+                workload: wid("w"),
+                gpus: 3
+            }
+        ]
     );
 }
 
@@ -712,11 +726,18 @@ fn growing_places_the_extra_replicas_and_appends_their_ranks() {
     assert!(dropped.is_empty());
     assert_eq!(
         unit.queue_ops,
-        vec![QueueOp::ChargeQuota {
-            queue: qid("a"),
-            model: H100,
-            gpus: 4
-        }]
+        vec![
+            QueueOp::ChargeQuota {
+                queue: qid("a"),
+                model: H100,
+                gpus: 4
+            },
+            // The workload's entry says what it holds now.
+            QueueOp::Resize {
+                workload: wid("serve"),
+                gpus: 8
+            }
+        ]
     );
     assert_eq!(world.quota.in_use(&qid("a"), &H100), 8);
 }
@@ -740,11 +761,17 @@ fn shrinking_drops_the_replicas_with_the_highest_numbers() {
     assert_eq!(dropped, expected);
     assert_eq!(
         unit.queue_ops,
-        vec![QueueOp::ReleaseQuota {
-            queue: qid("a"),
-            model: H100,
-            gpus: 6
-        }]
+        vec![
+            QueueOp::ReleaseQuota {
+                queue: qid("a"),
+                model: H100,
+                gpus: 6
+            },
+            QueueOp::Resize {
+                workload: wid("serve"),
+                gpus: 2
+            }
+        ]
     );
     assert_eq!(world.quota.in_use(&qid("a"), &H100), 2);
     for on in dropped {

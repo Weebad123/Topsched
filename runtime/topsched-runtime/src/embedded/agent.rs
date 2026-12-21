@@ -271,6 +271,9 @@ pub struct AgentStats {
     /// The checkpoint requests for workloads the agent knew no
     /// allocation of, and has kept for when it sees one.
     pub unplaced: u64,
+    /// How often the agent began again from what the store shows: see
+    /// [`AutoAgent::resync`].
+    pub resyncs: u64,
 }
 
 impl AgentStats {
@@ -361,6 +364,25 @@ impl AutoAgent {
     #[must_use]
     pub fn tracked(&self) -> usize {
         self.seen.len()
+    }
+
+    /// Forgets what the agent has seen and what it was about to send,
+    /// so that the next [`observe`](Self::observe) shows it every
+    /// allocation afresh and it answers each as it finds it.
+    ///
+    /// For when the scheduler its signals went to is gone and another
+    /// has taken over: a signal the old one had taken in and not acted
+    /// on is lost with it, and the agent, which believes the store and
+    /// not itself, sends what the store's state still calls for. A
+    /// workload that runs is timed again from now.
+    pub fn resync(&mut self) {
+        self.stats.cancelled += self.timers.len() as u64;
+        self.seen.clear();
+        self.timers.clear();
+        self.due.clear();
+        self.confirmed.clear();
+        self.unplaced.clear();
+        self.stats.resyncs += 1;
     }
 
     /// What `mirror` has to show the agent: the allocations that are
@@ -966,6 +988,43 @@ mod tests {
         });
         late.tick(at(5), &[seen(1, AllocationState::Committed, None)]);
         assert_eq!(late.next_due(), Some(at(u64::MAX)));
+    }
+
+    #[test]
+    fn after_a_resync_the_agent_answers_what_the_store_shows_again() {
+        let mut agent = AutoAgent::new(fixed());
+        // A fabric it has reported ready, a start it is about to
+        // report, a release it has confirmed.
+        agent.tick(at(0), &[seen(1, AllocationState::Committed, None)]);
+        assert_eq!(agent.tick(at(100), &[]).len(), 1);
+        agent.tick(at(100), &[seen(2, AllocationState::Bound, None)]);
+        agent.tick(at(100), &[seen(3, AllocationState::Releasing, None)]);
+        assert_eq!(agent.tick(at(150), &[]).len(), 2);
+        agent.tick(at(150), &[seen(4, AllocationState::FabricReady, None)]);
+        assert_eq!(agent.pending(), 1);
+
+        // Whoever took those signals is gone. Shown the same states
+        // again, it answers each again.
+        agent.resync();
+        assert_eq!((agent.pending(), agent.tracked()), (0, 0));
+        assert_eq!(agent.stats().resyncs, 1);
+        let again = [
+            seen(1, AllocationState::Committed, None),
+            seen(2, AllocationState::Bound, None),
+            seen(3, AllocationState::Releasing, None),
+            seen(4, AllocationState::FabricReady, None),
+        ];
+        assert!(agent.tick(at(200), &again).is_empty());
+        let sent = agent.tick(at(1_000), &[]);
+        assert_eq!(
+            sent,
+            [
+                Signal::Bound { allocation: aid(4) },
+                Signal::Started { allocation: aid(2) },
+                Signal::ReleaseConfirmed { allocation: aid(3) },
+                Signal::FabricReady { allocation: aid(1) },
+            ]
+        );
     }
 
     #[test]

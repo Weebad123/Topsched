@@ -32,9 +32,11 @@ use topsched_runtime::core::topology::TopologySpec;
 use topsched_runtime::prelude::*;
 
 pub mod chaos;
+pub mod invariants;
 pub mod proxy;
 
 pub use chaos::{Chaos, Fault, Plan};
+pub use invariants::{assert_invariants, expect_invariants, Stored};
 pub use proxy::Proxy;
 
 pub const H100: GpuModel = GpuModel::H100Sxm;
@@ -485,4 +487,58 @@ pub fn decision_number(record: &DecisionRecord) -> u64 {
 /// The number of a notice made by [`notice`].
 pub fn notice_number(id: NoticeId) -> u64 {
     id.cycle * NOTICES_PER_CYCLE + u64::from(id.seq) * 2 + u64::from(id.index)
+}
+
+// ---------------------------------------------------------------------
+// Live runtimes on a manual clock
+// ---------------------------------------------------------------------
+
+/// Moves the manual clock the `runtimes` share on by `ms`, and waits
+/// until their engines have each taken a step since and have gone
+/// quiet: until what became due at the new time has been done.
+///
+/// An engine whose writes are held takes no step, and is not waited
+/// for.
+#[cfg(feature = "embedded")]
+pub async fn tick(runtimes: &[&topsched_runtime::embedded::LiveRuntime], ms: u64) {
+    let steps = |runtimes: &[&topsched_runtime::embedded::LiveRuntime]| -> Vec<u64> {
+        runtimes
+            .iter()
+            .map(|runtime| runtime.engine().steps())
+            .collect()
+    };
+    let before = steps(runtimes);
+    runtimes[0]
+        .advance(ms)
+        .expect("the runtimes are on a manual clock");
+    // Each engine was woken: a step each.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let now = steps(runtimes);
+        let stepped = runtimes
+            .iter()
+            .zip(before.iter().zip(&now))
+            .all(|(runtime, (before, now))| now > before || runtime.writes_paused());
+        if stepped || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_micros(200)).await;
+    }
+    // And then quiet: the agent's signals of this moment are in, and
+    // the steps they caused are done. (The signals themselves may
+    // wait in the inbox for the next cycle, which is not due before
+    // the clock has moved again.)
+    let mut last = steps(runtimes);
+    let mut quiet = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+    while quiet < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let now = steps(runtimes);
+        if now == last {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        last = now;
+    }
 }

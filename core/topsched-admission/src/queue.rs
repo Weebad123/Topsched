@@ -847,6 +847,24 @@ impl QueueState {
         Ok(())
     }
 
+    /// Sets how many GPUs a running workload holds, hot spares
+    /// included: it was resized, or gave up a GPU that failed. What it
+    /// borrowed is at most what it holds.
+    ///
+    /// The queue's quota is not touched: whoever changes what a
+    /// workload holds charges or releases the difference.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdmissionError::UnknownWorkload`] if the workload is not
+    /// running.
+    pub fn set_held(&mut self, id: &WorkloadId, gpus: u32) -> Result<(), AdmissionError> {
+        let entry = self.running_mut(id)?;
+        entry.gpus = gpus;
+        entry.borrowed = entry.borrowed.min(gpus);
+        Ok(())
+    }
+
     /// Sets whether a running workload has been told to stop.
     ///
     /// # Errors

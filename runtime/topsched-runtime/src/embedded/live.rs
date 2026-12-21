@@ -50,10 +50,14 @@
 //! servers, as two schedulers have one cluster: it goes on when one
 //! of them goes.
 //!
-//! A signal that was in the inbox of an engine that is
-//! [killed](LiveRuntime::kill) is lost with it. The agent does not
-//! send it again; the scheduler's own lifecycle timeouts, in the
-//! policy, roll such an allocation back.
+//! A signal that was in the inbox of an engine that stops leading is
+//! lost with it: one that is [killed](LiveRuntime::kill), or one that
+//! is deposed. When the agent finds that another node of the pair
+//! leads than the one its signals went to, it
+//! [begins again](AutoAgent::resync) from what the store shows, and
+//! sends what the store's state still calls for. A runtime started
+//! again on the store of a killed one has a new agent, which does the
+//! same.
 //!
 //! # Time
 //!
@@ -62,13 +66,29 @@
 //! [`LiveRuntime::advance`] moves it: leases run out, cycles come due
 //! and the agent's delays pass only then. The servers themselves, and
 //! their timeouts, are always in real time.
+//!
+//! # A node whose writes do not get through
+//!
+//! Every node reaches the store through a gate of its own.
+//! [`LiveRuntime::pause_writes`] closes it: the node's transactions
+//! and what it does to leases are held where they stand, as those of a process that has stalled
+//! or lost its way to the store, while it still reads. Its keepalives
+//! are among them, so its lease runs out and the other of a pair comes
+//! to lead. [`LiveRuntime::resume_writes`] opens the gate, and what
+//! was held goes to the store late: a deposed leader's writes then
+//! meet the fence. [`LiveRuntime::write_stats`] says how many were
+//! held and what became of them.
+//!
+//! A write is held on the thread that makes it. The engine's are made
+//! on threads of their own; a request to the paused node's API that
+//! writes, such as a submission, waits with them.
 
 use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
 #[cfg(feature = "redb")]
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -84,7 +104,10 @@ use topsched_engine::topsched_core::prelude::{
     Clock, DurationMs, ManualClock, Notice, Revision, Signal, Timestamp,
 };
 use topsched_engine::{EngineError, EngineHandle, NoticeId, SharedClock, SystemClock};
-use topsched_store::{KvStore, MemoryStore};
+use topsched_store::{
+    KeyValue, KvStore, LeaseId, MemoryStore, RangePage, StoreError, TxnRequest, TxnResponse,
+    WatchStream,
+};
 
 use super::agent::{AgentBehaviour, AgentEvent, AgentStats, AutoAgent};
 use super::stepped::SteppedRuntime;
@@ -129,6 +152,10 @@ pub enum LiveClock {
     /// A clock that shows [`SteppedRuntime::START`] and moves only
     /// when [`LiveRuntime::advance`] moves it.
     Manual,
+    /// A manual clock that starts at the time given: for a runtime
+    /// started again on a store an earlier one left, whose time should
+    /// go on from where the earlier one's stopped and not begin again.
+    ManualAt(Timestamp),
 }
 
 /// The settings of a [`LiveRuntime`].
@@ -158,6 +185,193 @@ pub struct LiveConfig {
     /// presents nothing, which is enough when `api.auth` is
     /// [`AuthMode::None`].
     pub admin_token: Option<String>,
+    /// How long [`LiveRuntime::start`] waits for an engine to lead
+    /// before it returns the runtime as it is; five seconds if not
+    /// given. Zero is not to wait: for a runtime started on a store
+    /// whose lease is still another's, on a clock that stands still.
+    pub ready_timeout: Option<Duration>,
+}
+
+/// What became of a node's writes that were held by
+/// [`LiveRuntime::pause_writes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WriteStats {
+    /// The writes the node has sent to the store, held or not:
+    /// transactions, and the granting, renewing, revoking and ending
+    /// of leases.
+    pub sent: u64,
+    /// The writes that were held.
+    pub held: u64,
+    /// Of the held, those that went to the store when the gate was
+    /// opened again.
+    pub late: u64,
+    /// Of the late, those whose conditions still held, so that they
+    /// changed the store. A leader's writes all carry its fence: none
+    /// of a deposed leader's is among these.
+    pub late_succeeded: u64,
+    /// Of the held, those that never went to the store: the runtime
+    /// was stopped while they waited.
+    pub dropped: u64,
+}
+
+/// Whether a gate lets writes through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Passage {
+    Open,
+    /// Writes wait.
+    Held,
+    /// Writes that waited are dropped; the node is going.
+    Cut,
+}
+
+/// A node's own way to the store: everything passes, except that its
+/// writes can be held. See the
+/// [module documentation](self#a-node-whose-writes-do-not-get-through).
+struct Gate {
+    store: Arc<dyn KvStore>,
+    state: Mutex<(Passage, WriteStats)>,
+    changed: Condvar,
+}
+
+impl Gate {
+    fn new(store: Arc<dyn KvStore>) -> Self {
+        Self {
+            store,
+            state: Mutex::new((Passage::Open, WriteStats::default())),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, (Passage, WriteStats)> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, passage: Passage) {
+        self.state().0 = passage;
+        self.changed.notify_all();
+    }
+
+    /// Makes a write: holds it while the gate is closed, and counts
+    /// what became of it. `changed` says whether an answer means the
+    /// store was changed.
+    fn write<T>(
+        &self,
+        call: impl FnOnce(&dyn KvStore) -> core::result::Result<T, StoreError>,
+        changed: impl FnOnce(&T) -> bool,
+    ) -> core::result::Result<T, StoreError> {
+        let mut held = false;
+        {
+            let mut state = self.state();
+            state.1.sent += 1;
+            while state.0 == Passage::Held {
+                if !held {
+                    held = true;
+                    state.1.held += 1;
+                }
+                state = self
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            if held && state.0 == Passage::Cut {
+                state.1.dropped += 1;
+                return Err(StoreError::Backend(
+                    "the write was held and the node stopped before it was let through".into(),
+                ));
+            }
+        }
+        let answer = call(&*self.store);
+        if held {
+            let mut state = self.state();
+            state.1.late += 1;
+            if answer.as_ref().is_ok_and(changed) {
+                state.1.late_succeeded += 1;
+            }
+        }
+        answer
+    }
+
+    /// Lets the node go: a gate that holds writes drops them.
+    fn let_go(&self) {
+        let mut state = self.state();
+        if state.0 == Passage::Held {
+            state.0 = Passage::Cut;
+            self.changed.notify_all();
+        }
+    }
+}
+
+impl KvStore for Gate {
+    fn current_revision(&self) -> Revision {
+        self.store.current_revision()
+    }
+
+    fn compacted_revision(&self) -> Revision {
+        self.store.compacted_revision()
+    }
+
+    fn get(
+        &self,
+        key: &[u8],
+        at: Option<Revision>,
+    ) -> core::result::Result<Option<KeyValue>, StoreError> {
+        self.store.get(key, at)
+    }
+
+    fn range(
+        &self,
+        prefix: &[u8],
+        at: Option<Revision>,
+        after_key: Option<&[u8]>,
+        limit: u32,
+    ) -> core::result::Result<RangePage, StoreError> {
+        self.store.range(prefix, at, after_key, limit)
+    }
+
+    fn txn(&self, req: TxnRequest) -> core::result::Result<TxnResponse, StoreError> {
+        self.write(|store| store.txn(req), |answer| answer.succeeded)
+    }
+
+    fn lease_grant(
+        &self,
+        ttl: DurationMs,
+        now: Timestamp,
+    ) -> core::result::Result<LeaseId, StoreError> {
+        self.write(|store| store.lease_grant(ttl, now), |_| true)
+    }
+
+    fn lease_keepalive(
+        &self,
+        id: LeaseId,
+        now: Timestamp,
+    ) -> core::result::Result<Timestamp, StoreError> {
+        self.write(|store| store.lease_keepalive(id, now), |_| true)
+    }
+
+    fn lease_revoke(&self, id: LeaseId) -> core::result::Result<(), StoreError> {
+        self.write(|store| store.lease_revoke(id), |()| true)
+    }
+
+    fn expire_leases(&self, now: Timestamp) -> core::result::Result<Vec<LeaseId>, StoreError> {
+        // One that ends no lease changes nothing.
+        self.write(|store| store.expire_leases(now), |ended| !ended.is_empty())
+    }
+
+    fn request_progress(&self) {
+        self.store.request_progress();
+    }
+
+    fn watch(
+        &self,
+        prefix: &[u8],
+        from_revision: Revision,
+    ) -> core::result::Result<WatchStream, StoreError> {
+        self.store.watch(prefix, from_revision)
+    }
+
+    fn compact(&self, revision: Revision) -> core::result::Result<(), StoreError> {
+        self.write(|store| store.compact(revision), |()| true)
+    }
 }
 
 /// One server of a runtime or a pair, as the agent's driver knows it.
@@ -207,10 +421,32 @@ impl Group {
         let mut events = Vec::new();
         let leader = {
             let mut members = self.members();
-            let leader = members
+            // Of those that say they lead, the one of the latest term:
+            // a leader that has stalled still says so when another
+            // has taken over.
+            let leading = members
                 .iter()
-                .find(|member| member.engine.status().leader)
-                .map(|member| member.engine.clone());
+                .filter_map(|member| {
+                    let status = member.engine.status();
+                    status.leader.then_some((status.epoch, member))
+                })
+                .max_by_key(|(epoch, _)| *epoch)
+                .map(|(_, member)| member);
+            if let Some(member) = leading {
+                if state.leader.as_deref() != Some(member.node.as_str()) {
+                    // Another scheduler leads than the one the agent's
+                    // signals went to: what that one had not acted on
+                    // is lost with it. The agent begins again from
+                    // what the store shows.
+                    if state.leader.is_some() {
+                        agent.resync();
+                        state.revision = None;
+                        state.backlog.clear();
+                    }
+                    state.leader = Some(member.node.clone());
+                }
+            }
+            let leader = leading.map(|member| member.engine.clone());
             // The cluster as the leader has it; as anybody has it, if
             // nobody leads.
             let shows = leader
@@ -252,6 +488,8 @@ impl Group {
 /// What the agent's driver keeps between ticks.
 #[derive(Default)]
 struct DriverState {
+    /// The node the agent's signals last went to.
+    leader: Option<String>,
     /// The revision of the view the agent was last shown.
     revision: Option<Revision>,
     /// Signals no leader has taken yet, oldest first.
@@ -278,6 +516,8 @@ pub struct LiveRuntime {
     node: String,
     server: ApiServerHandle,
     store: Arc<dyn KvStore>,
+    /// The node's way to the store.
+    gate: Arc<Gate>,
     group: Arc<Group>,
     /// What the runtime's own client presents.
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
@@ -296,6 +536,8 @@ impl fmt::Debug for LiveRuntime {
 
 impl Drop for LiveRuntime {
     fn drop(&mut self) {
+        // Writes that are held would wait for ever.
+        self.gate.let_go();
         self.group.leave(&self.node);
     }
 }
@@ -404,7 +646,7 @@ impl LiveRuntime {
         let api = prepared(config.api, config.admin_token.as_deref());
         let runtime = Self::start_node(api, store, group, config.admin_token)?;
         runtime.start_agent(config.agent);
-        runtime.ready().await;
+        runtime.ready(config.ready_timeout).await;
         Ok(runtime)
     }
 
@@ -438,7 +680,7 @@ impl LiveRuntime {
         let first = Self::start_node(first, store.clone(), group.clone(), token.clone())?;
         let second = Self::start_node(second, store, group, token)?;
         first.start_agent(config.agent);
-        first.ready().await;
+        first.ready(config.ready_timeout).await;
         Ok((first, second))
     }
 
@@ -451,8 +693,12 @@ impl LiveRuntime {
         }
         let (clock, manual) = match config.clock {
             LiveClock::System => (SystemClock::shared(), None),
-            LiveClock::Manual => {
-                let manual = Arc::new(ManualClock::new(SteppedRuntime::START));
+            LiveClock::Manual | LiveClock::ManualAt(_) => {
+                let start = match config.clock {
+                    LiveClock::ManualAt(start) => start,
+                    _ => SteppedRuntime::START,
+                };
+                let manual = Arc::new(ManualClock::new(start));
                 (manual.clone() as SharedClock, Some(manual))
             }
         };
@@ -474,7 +720,9 @@ impl LiveRuntime {
         admin_token: Option<String>,
     ) -> Result<Self> {
         let node = api.engine.node_id.clone();
-        let server = ApiServer::start_with(api, store.clone(), group.clock.clone())?;
+        let gate = Arc::new(Gate::new(store.clone()));
+        let server =
+            ApiServer::start_with(api, gate.clone() as Arc<dyn KvStore>, group.clock.clone())?;
         let engine = server.state().engine.clone();
         group.members().push(Member {
             node: node.clone(),
@@ -485,6 +733,7 @@ impl LiveRuntime {
             node,
             server,
             store,
+            gate,
             group,
             admin_token,
         })
@@ -504,8 +753,8 @@ impl LiveRuntime {
 
     /// Waits until an engine of the group leads, for [`READY_WAIT`]
     /// at most.
-    async fn ready(&self) {
-        let deadline = tokio::time::Instant::now() + READY_WAIT;
+    async fn ready(&self, wait: Option<Duration>) {
+        let deadline = tokio::time::Instant::now() + wait.unwrap_or(READY_WAIT);
         while tokio::time::Instant::now() < deadline {
             let led = self
                 .group
@@ -582,6 +831,37 @@ impl LiveRuntime {
         }
         self.group.wake.notify_one();
         Some(now)
+    }
+
+    /// Holds this node's writes to the store from now on: its
+    /// keepalives, its cycles' commits, and whatever its API is asked
+    /// to write. It still reads. See the
+    /// [module documentation](self#a-node-whose-writes-do-not-get-through).
+    pub fn pause_writes(&self) {
+        self.gate.set(Passage::Held);
+    }
+
+    /// Lets this node's writes through again, those that were held
+    /// first: they reach the store late, and are refused if what they
+    /// were made under no longer holds.
+    pub fn resume_writes(&self) {
+        self.gate.set(Passage::Open);
+    }
+
+    /// What became of this node's writes.
+    #[must_use]
+    pub fn write_stats(&self) -> WriteStats {
+        self.state_of_gate().1
+    }
+
+    /// Whether this node's writes are held.
+    #[must_use]
+    pub fn writes_paused(&self) -> bool {
+        self.state_of_gate().0 == Passage::Held
+    }
+
+    fn state_of_gate(&self) -> (Passage, WriteStats) {
+        *self.gate.state()
     }
 
     /// What the agent has sent so far; nothing, without an agent.

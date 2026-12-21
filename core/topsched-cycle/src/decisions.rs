@@ -93,6 +93,18 @@ pub enum QueueOp {
         /// The workload.
         workload: WorkloadId,
     },
+    /// A running workload holds another number of GPUs: it was
+    /// resized, or gave up a GPU that failed. The queue's quota is
+    /// brought in line by [`ChargeQuota`](Self::ChargeQuota) and
+    /// [`ReleaseQuota`](Self::ReleaseQuota) beside it; this keeps the
+    /// workload's own entry, which a ledger is recounted from, saying
+    /// the same.
+    Resize {
+        /// The workload.
+        workload: WorkloadId,
+        /// The GPUs of its model it holds now, hot spares included.
+        gpus: u32,
+    },
     /// An admission check of a waiting workload answered.
     SetCheck {
         /// The workload.
@@ -143,6 +155,7 @@ impl QueueOp {
             Self::Finish { .. } => "finish",
             Self::Requeue { .. } => "requeue",
             Self::Withdraw { .. } => "withdraw",
+            Self::Resize { .. } => "resize",
             Self::SetCheck { .. } => "set-check",
             Self::ChargeUsage { .. } => "charge-usage",
             Self::ChargeQuota { .. } => "charge-quota",
@@ -160,6 +173,7 @@ impl QueueOp {
             | Self::Finish { workload, .. }
             | Self::Requeue { workload, .. }
             | Self::Withdraw { workload }
+            | Self::Resize { workload, .. }
             | Self::SetCheck { workload, .. } => Some(workload),
             Self::ChargeUsage { .. } | Self::ChargeQuota { .. } | Self::ReleaseQuota { .. } => None,
         }
@@ -250,6 +264,7 @@ fn apply_one(
         QueueOp::Finish { workload, at } => queues.finish(workload, *at).map(|_| ()),
         QueueOp::Requeue { workload, at } => queues.requeue(workload, *at).map(|_| ()),
         QueueOp::Withdraw { workload } => queues.withdraw(workload).map(|_| ()),
+        QueueOp::Resize { workload, gpus } => queues.set_held(workload, *gpus),
         QueueOp::SetCheck {
             workload,
             check,

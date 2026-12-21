@@ -61,7 +61,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -1026,6 +1026,8 @@ struct Shared {
     wake: Notify,
     /// A cycle was asked for.
     manual: AtomicBool,
+    /// How many steps have ended, failed ones included.
+    steps: AtomicU64,
     /// The engine takes no more work.
     stopping: AtomicBool,
     status: RwLock<EngineStatus>,
@@ -1063,6 +1065,7 @@ impl Shared {
                 .unwrap_or_else(PoisonError::into_inner) =
                 Arc::new(AdmissionView::of(core.mirror()));
         }
+        self.steps.fetch_add(1, Ordering::SeqCst);
         stepped
     }
 }
@@ -1161,6 +1164,7 @@ impl Engine {
             notices,
             wake: Notify::new(),
             manual: AtomicBool::new(false),
+            steps: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
         });
 
@@ -1457,6 +1461,15 @@ impl EngineHandle {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner),
         )
+    }
+
+    /// How many steps the engine has taken, failed ones included.
+    /// What the handle shows is as of the last of them: a caller that
+    /// [wakes](Self::wake) the engine and waits for the count to go up
+    /// has seen a whole step since.
+    #[must_use]
+    pub fn steps(&self) -> u64 {
+        self.shared.steps.load(Ordering::SeqCst)
     }
 
     /// The time on the clock the engine runs on.

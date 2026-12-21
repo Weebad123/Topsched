@@ -13,7 +13,9 @@
 //! * the deltas `RemoveAllocation` and `AddAllocation`, in that order;
 //! * the queue operations that bring the queue's quota in line with
 //!   the GPUs the allocation holds now: `ChargeQuota` for each model it
-//!   holds more of, `ReleaseQuota` for each it holds fewer of;
+//!   holds more of, `ReleaseQuota` for each it holds fewer of; and,
+//!   if the number it holds of its model changed, a `Resize` that
+//!   brings the workload's own entry in line too;
 //! * a [`Notice::RebindRequired`] that lists the GPUs ranks were moved
 //!   onto and the GPUs ranks were taken off, each in ID order, if any
 //!   rank moved.
@@ -228,12 +230,23 @@ fn replace(
     let before = old.gpus();
     let after = new.gpus();
     let ops = if lifecycle::runs_on(queues, old) {
-        let queue = &queues.running()[old.workload()].queue;
-        quota_ops(
-            queue,
+        let run = &queues.running()[old.workload()];
+        let held = gpus_by_model(working, after.iter().copied());
+        let mut ops = quota_ops(
+            &run.queue,
             &gpus_by_model(working, before.iter().copied()),
-            &gpus_by_model(working, after.iter().copied()),
-        )
+            &held,
+        );
+        // The workload's entry says what it holds, as the quota does:
+        // a ledger recounted from the entries comes to the same.
+        let gpus = held.get(&run.model).copied().unwrap_or(0);
+        if gpus != run.gpus {
+            ops.push(QueueOp::Resize {
+                workload: old.workload().clone(),
+                gpus,
+            });
+        }
+        ops
     } else {
         Vec::new()
     };

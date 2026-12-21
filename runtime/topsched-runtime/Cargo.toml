@@ -48,9 +48,11 @@ embedded = [
     "tokio/rt",
     "tokio/sync",
 ]
-# `testing`: fixtures for tests of the runtime layer, and the agent
-# that stands in for the world outside the scheduler.
-testing = ["dep:serde", "dep:toml"]
+# `testing`: fixtures for tests of the runtime layer, the agent that
+# stands in for the world outside the scheduler, and the embedded
+# runtime to use them on: whoever tests against the runtime layer
+# asks for this one feature.
+testing = ["dep:serde", "dep:toml", "embedded"]
 # `redb`: the embedded runtime on a redb database file.
 redb = ["topsched-engine/redb", "topsched-store/redb"]
 
@@ -62,6 +64,10 @@ http = "1"
 http-body = "1"
 # Certificates for the TLS tests, made as they run.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+# What the invariant checker reads out of the store.
+serde = "1"
+# The REST spot checks of the end-to-end tests.
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde_json = "1"
 # The hashes of the tokens the test servers know.
 sha2 = "0.10"
@@ -71,6 +77,27 @@ tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 tonic = { version = "0.14", default-features = false, features = ["channel", "codegen", "router", "transport", "tls-ring"] }
 tower-layer = "0.3"
 tower-service = "0.3"
+
+[[example]]
+name = "quickstart"
+required-features = ["testing", "client"]
+
+# The integration tests of the runtime layer.
+[[test]]
+name = "end_to_end"
+required-features = ["embedded", "client"]
+
+[[test]]
+name = "recovery"
+required-features = ["embedded", "client", "redb"]
+
+[[test]]
+name = "failover"
+required-features = ["embedded", "client"]
+
+[[test]]
+name = "soak"
+required-features = ["embedded", "client"]
 
 [[test]]
 name = "embedded_stepped"
