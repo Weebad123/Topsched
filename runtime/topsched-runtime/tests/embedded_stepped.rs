@@ -474,3 +474,54 @@ fn every_small_preset_runs_a_workload_of_its_own_gpus() {
         assert_eq!(runtime.check(), Vec::<String>::new(), "{cluster:?}");
     }
 }
+
+#[test]
+fn a_runtime_on_a_shared_clock_reads_and_moves_that_clock() {
+    let bundle = bundle();
+    let mut factory = WorkloadFactory::new(&bundle, 3);
+    let clock = std::sync::Arc::new(ManualClock::new(Timestamp::from_millis(5_000_000)));
+    let mut runtime = SteppedRuntime::with_clock(
+        bundle,
+        EngineConfig::default(),
+        Some(AgentBehaviour::instant()),
+        clock.clone(),
+    )
+    .unwrap();
+    assert!(std::sync::Arc::ptr_eq(runtime.clock(), &clock));
+    assert_eq!(runtime.now(), Timestamp::from_millis(5_000_000));
+
+    // Moved from outside: the runtime sees it, and stamps what it does
+    // with it.
+    clock.advance(ms(1_500));
+    assert_eq!(runtime.now(), Timestamp::from_millis(5_001_500));
+    let gang = factory.training(8, 8, 1, None).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    let submitted = runtime.log().entries().last().unwrap().at;
+    assert_eq!(submitted, Timestamp::from_millis(5_001_500));
+
+    // Moved by the runtime: the caller sees it.
+    runtime.advance(500);
+    assert_eq!(clock.now(), Timestamp::from_millis(5_002_000));
+    let placed = runtime
+        .run_until(|runtime| runtime.allocation_of(&id).is_some(), 10, 1_000)
+        .unwrap();
+    assert!(placed.is_some());
+    assert_eq!(clock.now(), runtime.now());
+}
+
+#[test]
+fn the_presets_are_written_by_their_names() {
+    let names = ["tiny", "hgx-su", "nvl72-su", "nvl72-two", "hgx-large"];
+    for (preset, name) in ClusterPreset::ALL.into_iter().zip(names) {
+        let written = serde_json::to_string(&preset).unwrap();
+        assert_eq!(written, format!("\"{name}\""));
+        let read: ClusterPreset = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, preset);
+    }
+    assert_eq!(
+        serde_json::to_string(&TenancyPreset::Standard).unwrap(),
+        "\"standard\""
+    );
+    assert!(serde_json::from_str::<ClusterPreset>("\"HgxSu\"").is_err());
+}

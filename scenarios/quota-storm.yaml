@@ -1,0 +1,19 @@
+# Every queue asks for its whole limit at the same moment.
+name: quota-storm
+description: >-
+  One HGX scalable unit. Each of the three standard queues hands in, at
+  once, gangs of up to 64 GPUs that together ask for its whole limit:
+  three times the cluster. Admission has to keep every queue within its
+  quota and let the guarantees win.
+seed: 0x0000000000000057
+horizon_ms: 21600000              # six hours
+
+cluster: { preset: hgx-su }
+
+workloads:
+  adversarial:
+    set: quota_storm
+
+invariants:
+  state_every_events: 200         # the storm is short: look often
+stop: { when_all_done: true }

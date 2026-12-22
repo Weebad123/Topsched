@@ -62,7 +62,6 @@ pub mod prelude;
 pub use topsched_core;
 pub use topsched_model;
 pub use topsched_runtime;
-pub use topsched_simulator;
 pub use topsched_topology;
 
 pub use crate::seed::{ReproLine, Rng, Seed};

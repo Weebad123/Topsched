@@ -71,7 +71,13 @@ pub use crate::embedded::agent::{AgentBehaviour, AgentEvent, AutoAgent, DelayRan
 // ---------------------------------------------------------------------
 
 /// A cluster to test on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// Written in a file by its name in kebab case: `tiny`, `hgx-su`,
+/// `nvl72-su`, `nvl72-two`, `hgx-large`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum ClusterPreset {
     /// A fat tree of arity 4: 16 nodes of one H100 each.
     Tiny,
@@ -164,7 +170,12 @@ impl ClusterPreset {
 // ---------------------------------------------------------------------
 
 /// Who uses a cluster, and how its GPUs are shared out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+///
+/// Written in a file by its name in kebab case: `standard`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum TenancyPreset {
     /// The standard set:
     ///

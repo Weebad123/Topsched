@@ -1,0 +1,35 @@
+# Ten times the published fault rate, rack power losses among them.
+name: failure-heavy
+description: >-
+  Two scalable units of NVL72 racks for a day, under ten times the
+  published fault rate, with a quarter of the hardware faults taking
+  their whole rack or plane down: racks lose power, and the scheduler
+  has to stop, restart and spare its way through.
+seed: 0x0000000000000001
+horizon_ms: 86400000              # one day
+
+cluster: { preset: nvl72-two }
+
+workloads:
+  synthetic:
+    dist:
+      training_bp: 7000
+      size:
+        pow2: { min_exp: 2, max_exp: 7, weights: [20, 20, 18, 16, 14, 12] }
+      runtime_ms: { lo: 600000, hi: 21600000 }
+      spares_bp: 5000             # half the gangs hold spares
+    arrivals: { poisson: { mean_gap_ms: 120000 } }
+
+faults:
+  model:
+    rate_per_million_gpu_hours: 200   # ten times the published 20
+    correlated_bp: 2500               # a quarter strike a rack or plane
+    repair_after_ms: { lo: 600000, hi: 14400000 }   # ten minutes to four hours
+
+jobs: { checkpoint_every_ms: 900000 }
+agents:
+  behaviour: { fabric_failure_bp: 500 }
+  bind_fails_on_down_hardware: true
+invariants:
+  state_every_events: 500
+  fail_fast: false

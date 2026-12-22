@@ -1,0 +1,42 @@
+# Two scalable units of NVL72 racks for a day: training gangs and
+# inference services, arriving as a Poisson process, with faults at
+# the rate large clusters see.
+name: nvl72-mixed
+description: >-
+  Two scalable units of NVL72 racks (1 152 GB200s) for a day. Training
+  gangs of 1 to 128 GPUs and inference services of up to eight
+  replicas arrive about once a minute, on a cluster a fifth full of
+  background jobs, with faults at the published rate.
+seed: 0x0000000000072072
+horizon_ms: 86400000              # one day
+
+cluster: { preset: nvl72-two }
+tenancy: { preset: standard }
+policy: default
+
+background:
+  target_bp: 2000                 # a fifth of the cluster
+  pattern: clustered
+  runtime: { lo: 3600000, hi: 43200000 }   # one to twelve hours
+
+workloads:
+  synthetic:
+    dist:
+      training_bp: 6000           # 60 % training, 40 % inference
+      size:
+        pow2: { min_exp: 0, max_exp: 7, weights: [16, 16, 16, 14, 12, 10, 8, 8] }
+      runtime_ms: { lo: 300000, hi: 28800000 }   # five minutes to eight hours
+      priority_mix: [[low, 2], [normal, 6], [high, 2]]
+      queue_mix: [[research-batch, 2], [research-prod, 1], [platform, 2]]
+      inference: { replicas: [1, 8], tp_choices: [1, 2, 4, 8] }
+      spares_bp: 1500
+    arrivals: { poisson: { mean_gap_ms: 60000 } }
+
+faults:
+  model:
+    rate_per_million_gpu_hours: 20
+    correlated_bp: 200
+
+jobs: { checkpoint_every_ms: 1800000 }
+engine: { cycle_interval_ms: 10000, min_gap_ms: 1000 }
+metrics: { sample_every_ms: 60000 }

@@ -1,5 +1,6 @@
 [package]
 name = "topsched-simulator"
+description = "A discrete-event simulator of topsched: the real scheduler on a virtual clock, against generated or replayed workloads, faults and node agents, described by scenario files."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,4 +8,21 @@ publish.workspace = true
 
 [dependencies]
 topsched-core = { path = "../../core/topsched-core" }
-topsched-runtime = { path = "../../runtime/topsched-runtime" }
+# The embedded runtime the simulated cluster is scheduled by, the
+# agent that stands in for the hardware, the cluster presets and the
+# standard tenancy.
+topsched-runtime = { path = "../../runtime/topsched-runtime", default-features = false, features = ["testing"] }
+# Seeds, generators, fault models, invariants and canonical JSON.
+topsched-testkit = { path = "../topsched-testkit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Scenario files are YAML; their errors name the field at fault.
+serde_norway = "0.9"
+serde_path_to_error = "0.1"
+# A policy in a scenario is TOML, as the API takes it.
+toml = "1"
+thiserror = "2"
+
+[[bench]]
+name = "simulator"
+harness = false

@@ -1,0 +1,34 @@
+# Eighty HGX scalable units for a day, ten thousand jobs.
+name: large-20k
+description: >-
+  Eighty HGX scalable units (20 480 H100s) for a day. Ten thousand
+  workloads, gangs of 1 to 512 GPUs and services, arrive as a Poisson
+  process, one every 8.64 seconds on average, on a cluster a third full
+  of background jobs, with faults at the published rate.
+seed: 0x0000000000020480
+horizon_ms: 86400000              # one day
+
+cluster: { preset: hgx-large }
+
+background:
+  target_bp: 3000
+  pattern: uniform
+
+workloads:
+  synthetic:
+    dist:
+      training_bp: 7500
+      size:
+        pow2: { min_exp: 0, max_exp: 9, weights: [14, 14, 14, 12, 12, 10, 9, 7, 5, 3] }
+      runtime_ms: { lo: 300000, hi: 43200000 }
+    arrivals: { poisson: { mean_gap_ms: 8640 } }
+    count: 10000
+
+faults:
+  model: {}
+
+engine: { cycle_interval_ms: 10000, min_gap_ms: 2000 }
+metrics: { sample_every_ms: 300000 }
+invariants:
+  state_every_events: 10000       # a large state: look less often
+  store_every_events: 100000

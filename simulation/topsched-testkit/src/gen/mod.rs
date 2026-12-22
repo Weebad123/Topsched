@@ -136,6 +136,7 @@ impl GenConfig {
 /// as likely as long ones: every number of binary digits between the
 /// two equally likely. See [`Rng::log_uniform`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LogUniform {
     /// The shortest, in milliseconds.
     pub lo: u64,

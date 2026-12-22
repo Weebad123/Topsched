@@ -197,6 +197,46 @@ impl FromStr for Seed {
     }
 }
 
+/// Written as its text, `0x` and sixteen hexadecimal digits, so that a
+/// seed in a file reads as it prints.
+impl serde::Serialize for Seed {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// Read from a number, or from a text as [`FromStr`] reads it:
+/// `42`, `"42"` and `"0x2a"` are the same seed.
+impl<'de> serde::Deserialize<'de> for Seed {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SeedVisitor;
+
+        impl serde::de::Visitor<'_> for SeedVisitor {
+            type Value = Seed;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a seed: a number, or a text of decimal digits or 0x and hexadecimal")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Seed, E> {
+                Ok(Seed(value))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Seed, E> {
+                u64::try_from(value)
+                    .map(Seed)
+                    .map_err(|_| E::custom(format!("{value} is not a seed: it is negative")))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Seed, E> {
+                text.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_any(SeedVisitor)
+    }
+}
+
 /// A generator of random numbers that follows from a [`Seed`], and
 /// the draws tests ask for. See the [module documentation](self).
 ///
@@ -410,6 +450,26 @@ impl fmt::Display for ReproLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seed_is_written_as_its_text_and_read_from_a_number_or_a_text() {
+        assert_eq!(
+            serde_json::to_string(&Seed(42)).unwrap(),
+            "\"0x000000000000002a\""
+        );
+        for written in ["42", "\"42\"", "\"0x2a\"", "\"0x000000000000002a\""] {
+            assert_eq!(
+                serde_json::from_str::<Seed>(written).unwrap(),
+                Seed(42),
+                "{written}"
+            );
+        }
+        let max = serde_json::to_string(&Seed(u64::MAX)).unwrap();
+        assert_eq!(serde_json::from_str::<Seed>(&max).unwrap(), Seed(u64::MAX));
+        for refused in ["-1", "\"forty-two\"", "1.5", "null"] {
+            assert!(serde_json::from_str::<Seed>(refused).is_err(), "{refused}");
+        }
+    }
 
     #[test]
     fn a_seed_prints_as_sixteen_hex_digits_and_reads_back() {

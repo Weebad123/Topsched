@@ -2409,8 +2409,15 @@ dependencies = [
 name = "topsched-simulator"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "serde_path_to_error",
+ "thiserror",
+ "toml",
  "topsched-core",
  "topsched-runtime",
+ "topsched-testkit",
 ]
 
 [[package]]
@@ -2439,7 +2446,6 @@ dependencies = [
  "topsched-core",
  "topsched-model",
  "topsched-runtime",
- "topsched-simulator",
  "topsched-topology",
 ]
 

@@ -1,0 +1,17 @@
+# A cluster fragmented on purpose, then needed whole.
+name: fragmentation-trap
+description: >-
+  One HGX scalable unit. A single-GPU job lands in every one of its 32
+  NVLink domains, then a gang asks for sixteen of them whole. A
+  scheduler that scatters the small jobs has no whole domain left for
+  the gang; one that packs them leaves half the cluster free.
+seed: 0x00000000000f4a91
+horizon_ms: 21600000              # six hours
+
+cluster: { preset: hgx-su }
+
+workloads:
+  adversarial:
+    set: fragmentation_trap
+
+stop: { when_all_done: true }

@@ -1,0 +1,26 @@
+# One scalable unit of an HGX SuperPOD for a day, training gangs only.
+name: hgx-training-only
+description: >-
+  One HGX scalable unit (256 H100s) for a day, nothing but training
+  gangs of 1 to 64 GPUs, arriving about every ninety seconds and
+  running ten minutes to twelve hours, with faults at the published
+  rate.
+seed: 0x0000000000000256
+horizon_ms: 86400000              # one day
+
+cluster: { preset: hgx-su }
+
+workloads:
+  synthetic:
+    dist:
+      training_bp: 10000          # training only
+      size:
+        pow2: { min_exp: 0, max_exp: 6, weights: [20, 20, 20, 15, 12, 8, 5] }
+      runtime_ms: { lo: 600000, hi: 43200000 }
+      spares_bp: 1000
+    arrivals: { poisson: { mean_gap_ms: 90000 } }
+
+faults:
+  model: {}                       # the published rates
+
+stop: { when_all_done: false }

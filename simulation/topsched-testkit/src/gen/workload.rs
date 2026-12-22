@@ -79,7 +79,14 @@ pub enum SizeDist {
 }
 
 impl SizeDist {
-    fn check(&self) -> Result<()> {
+    /// Checks that a size can be drawn: exponents in order and at most
+    /// 31, one weight per exponent, no size of no GPUs, and a weight
+    /// that is not zero.
+    ///
+    /// # Errors
+    ///
+    /// [`TestkitError::Unsatisfiable`] saying which of those fails.
+    pub fn check(&self) -> Result<()> {
         let refuse = |why: String| Err(TestkitError::Unsatisfiable(format!("size: {why}")));
         match self {
             Self::Pow2 {
@@ -128,8 +135,10 @@ impl SizeDist {
     }
 }
 
-/// What an inference service asks for.
+/// What an inference service asks for. A field left out of what is
+/// read is its default; a field that is not one is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct InferenceDist {
     /// The fewest and the most replicas.
     pub replicas: (u32, u32),
@@ -147,8 +156,10 @@ impl Default for InferenceDist {
     }
 }
 
-/// The workloads [`generate`] draws.
+/// The workloads [`generate`] draws. A field left out of what is read
+/// is its default; a field that is not one is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorkloadDist {
     /// The share of training gangs, in basis points; the rest are
     /// inference services. Default 7 000.

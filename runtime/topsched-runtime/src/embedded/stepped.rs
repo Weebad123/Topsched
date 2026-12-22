@@ -331,7 +331,9 @@ pub struct RunSummary {
 pub struct SteppedRuntime {
     store: Arc<MemoryStore>,
     engine: EngineCore,
-    clock: ManualClock,
+    /// Shared: whoever made the runtime with
+    /// [`with_clock`](SteppedRuntime::with_clock) may move it too.
+    clock: Arc<ManualClock>,
     sink: Arc<CollectingSink>,
     agent: Option<AutoAgent>,
     log: EventLog,
@@ -378,6 +380,30 @@ impl SteppedRuntime {
         config: EngineConfig,
         agent: Option<AgentBehaviour>,
     ) -> Result<Self> {
+        Self::with_clock(
+            bundle,
+            config,
+            agent,
+            Arc::new(ManualClock::new(Self::START)),
+        )
+    }
+
+    /// [`new`](Self::new), on `clock` instead of a clock of its own:
+    /// for a caller that keeps time itself, such as a simulator that
+    /// moves the clock from event to event. The runtime reads the
+    /// clock, and moves it when [`advance`](Self::advance) is called;
+    /// the caller may move it too. Nothing stops it from being set
+    /// back; a caller that keeps time should not.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn with_clock(
+        bundle: BootstrapBundle,
+        config: EngineConfig,
+        agent: Option<AgentBehaviour>,
+        clock: Arc<ManualClock>,
+    ) -> Result<Self> {
         let store = Arc::new(MemoryStore::new(ENGINE_STORE_LIMITS).map_err(EngineError::from)?);
         bundle.apply(&*store)?;
         let sink = Arc::new(CollectingSink::new());
@@ -386,7 +412,7 @@ impl SteppedRuntime {
         Ok(Self {
             store,
             engine,
-            clock: ManualClock::new(Self::START),
+            clock,
             sink,
             agent: agent.map(AutoAgent::new),
             log: EventLog::new(),
@@ -607,6 +633,13 @@ impl SteppedRuntime {
     #[must_use]
     pub fn now(&self) -> Timestamp {
         self.clock.now()
+    }
+
+    /// The clock the runtime reads: its own, or the one it was made
+    /// with by [`with_clock`](Self::with_clock).
+    #[must_use]
+    pub fn clock(&self) -> &Arc<ManualClock> {
+        &self.clock
     }
 
     /// How many steps have been taken.

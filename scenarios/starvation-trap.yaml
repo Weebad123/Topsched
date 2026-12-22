@@ -1,0 +1,21 @@
+# A large gang that small jobs of a higher class keep from starting.
+name: starvation-trap
+description: >-
+  One HGX scalable unit. A gang of half the cluster waits at the
+  normal class while a small job of one or two GPUs arrives at the
+  high class every thirty seconds for three hours and twenty minutes.
+  Unless the scheduler reserves room for the gang, it never finds half
+  the cluster free.
+seed: 0x0000000000057a4e
+horizon_ms: 28800000              # eight hours
+
+cluster: { preset: hgx-su }
+policy_overrides:
+  reservations_enabled: true
+  reservation_min_gpus: 8
+
+workloads:
+  adversarial:
+    set: { starvation_trap: { small: 400 } }
+
+stop: { when_all_done: true }

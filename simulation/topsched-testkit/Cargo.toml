@@ -15,7 +15,6 @@ topsched-core = { path = "../../core/topsched-core" }
 # The cluster presets and the standard tenancy, which the strategies
 # take rather than define a second time.
 topsched-runtime = { path = "../../runtime/topsched-runtime", default-features = false, features = ["testing"] }
-topsched-simulator = { path = "../topsched-simulator" }
 # The strategies are proptest strategies: part of the crate's interface.
 proptest = "1.12.0"
 # Fault plans, workload distributions and fixtures are written to and

@@ -158,8 +158,10 @@ impl CategoryWeights {
 }
 
 /// How often faults come, of what kind, and how long they take to
-/// repair. See the [module documentation](self).
+/// repair. See the [module documentation](self). A field left out of
+/// what is read is its default; a field that is not one is refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct FaultModel {
     /// Unexpected interruptions per million GPU-hours. Default 20: see
     /// the [module documentation](self#how-often).
