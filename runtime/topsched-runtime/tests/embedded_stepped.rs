@@ -1,6 +1,8 @@
 //! The stepped runtime: what a step does and in which order, what the
 //! agent does to what is placed, and what the views and the log show.
 
+use topsched_runtime::core::model::allocation::RankAssignment;
+use topsched_runtime::core::model::health::{Placeability, RiskScore};
 use topsched_runtime::embedded::agent::SignalKind;
 use topsched_runtime::embedded::{
     AgentBehaviour, DelayRange, EmbeddedError, Event, EventLog, Sender, SteppedRuntime,
@@ -127,7 +129,7 @@ fn a_step_is_the_agent_then_the_engine_then_what_it_did() {
             ..
         } => 1,
         Event::Unit { .. } => 2,
-        Event::Decision(_) | Event::Lost { .. } => 3,
+        Event::Decision(_) | Event::Lost { .. } | Event::Note { .. } => 3,
         Event::Notice { .. } => 4,
         Event::Signal {
             from: Sender::Caller,
@@ -524,4 +526,263 @@ fn the_presets_are_written_by_their_names() {
         "\"standard\""
     );
     assert!(serde_json::from_str::<ClusterPreset>("\"HgxSu\"").is_err());
+}
+
+#[test]
+fn health_is_written_as_the_api_writes_it_and_reaches_the_engine() {
+    let (mut runtime, _) = runtime(None);
+    runtime.step().unwrap();
+    let gpu = GpuId::new(3);
+    let record = HealthRecord::new(
+        ComponentRef::Gpu(gpu),
+        HealthState::Quarantined,
+        RiskScore::MAX,
+        vec!["fell off the bus".to_owned()],
+        runtime.now(),
+    );
+    let written = runtime.set_health(&record).unwrap();
+    // In the store at once, in the engine's view after a step.
+    assert_eq!(runtime.store().current_revision(), written);
+    let before = runtime.mirror_view();
+    assert!(before
+        .mirror()
+        .snapshot
+        .health()
+        .record(ComponentRef::Gpu(gpu))
+        .is_none());
+    runtime.step().unwrap();
+    let view = runtime.mirror_view();
+    let health = view.mirror().snapshot.health();
+    assert_eq!(health.record(ComponentRef::Gpu(gpu)), Some(&record));
+    assert_eq!(health.gpu(gpu).0, Placeability::Excluded);
+    // A component the cluster does not have is refused.
+    let nowhere = HealthRecord::new(
+        ComponentRef::Gpu(GpuId::new(999_999)),
+        HealthState::Quarantined,
+        RiskScore::MAX,
+        Vec::new(),
+        runtime.now(),
+    );
+    assert!(matches!(
+        runtime.set_health(&nowhere),
+        Err(EmbeddedError::Engine(EngineError::Refused(_)))
+    ));
+    assert!(runtime.check().is_empty(), "{:?}", runtime.check());
+}
+
+/// A Running allocation of `workload` on the first GPUs of `node`.
+fn running_on(workload: &Workload, topology: &Topology, node: u32) -> Allocation {
+    let gpus = topology.node(NodeId::new(node)).unwrap().gpus().to_vec();
+    let ranks = (0_u32..)
+        .zip(&gpus[..workload.total_gpus() as usize])
+        .map(|(rank, gpu)| RankAssignment {
+            rank,
+            role: workload.role_sets()[0].name().to_owned(),
+            gpu: *gpu,
+            nic: topology.nics_of(*gpu).first().copied(),
+        })
+        .collect();
+    Allocation::new(
+        format!("{}-pre", workload.id()).parse().unwrap(),
+        workload.id().clone(),
+        Attempt::new(1),
+        Epoch::new(1),
+        ranks,
+        Vec::new(),
+        None,
+        Vec::new(),
+        Vec::new(),
+        AllocationState::Running,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_preloaded_workload_runs_as_if_a_cycle_had_started_it() {
+    let (mut runtime, mut factory) = runtime(Some(AgentBehaviour::instant()));
+    let topology = runtime.mirror_view().mirror().topology.clone();
+    let gang = factory.training(8, 8, 1, Some(ms(5_000))).unwrap();
+    let id = gang.id().clone();
+    let allocation = running_on(&gang, &topology, 4);
+    runtime.preload_running(gang.clone(), &allocation).unwrap();
+
+    // The engine takes it for a workload that runs.
+    runtime.step().unwrap();
+    assert!(matches!(
+        runtime.workload(&id).unwrap().status,
+        WorkloadStatus::Running { .. }
+    ));
+    assert_eq!(runtime.allocation_of(&id), Some(&allocation));
+    assert!(runtime.check().is_empty(), "{:?}", runtime.check());
+    let view = runtime.mirror_view();
+    let mirror = view.mirror();
+    assert_eq!(mirror.claims.len(), 8);
+    assert_eq!(mirror.quota.in_use(gang.queue(), &GpuModel::H100Sxm), 8);
+    assert_eq!(runtime.engine().status().free_gpus, 248);
+
+    // The scheduler places around it, and it ends like any other.
+    let other = factory.training(8, 8, 1, None).unwrap();
+    runtime.submit(other.clone()).unwrap();
+    let ended = runtime
+        .run_until(|runtime| ended(runtime, &id), 30, 1_000)
+        .unwrap();
+    assert!(ended.is_some(), "the preloaded workload finishes");
+    let placed = runtime.allocation_of(other.id()).unwrap().clone();
+    assert!(placed
+        .gpus()
+        .iter()
+        .all(|gpu| !allocation.gpus().contains(gpu)));
+    assert!(runtime.check().is_empty(), "{:?}", runtime.check());
+
+    // What cannot be: the same again, a GPU that is held, an
+    // allocation of another workload, one that does not run.
+    let refused = |runtime: &mut SteppedRuntime, workload: Workload, allocation: &Allocation| {
+        let before = runtime.store().current_revision();
+        let outcome = runtime.preload_running(workload, allocation);
+        assert!(
+            matches!(outcome, Err(EmbeddedError::Engine(EngineError::Refused(_)))),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            runtime.store().current_revision(),
+            before,
+            "nothing is written"
+        );
+    };
+    refused(&mut runtime, other.clone(), &placed);
+    let third = factory.training(4, 4, 1, None).unwrap();
+    let held = placed.ranks()[0].gpu;
+    let node = topology.gpu(held).unwrap().node.get();
+    let clash = running_on(&third, &topology, node);
+    refused(&mut runtime, third.clone(), &clash);
+    let fourth = factory.training(4, 4, 1, None).unwrap();
+    refused(
+        &mut runtime,
+        fourth.clone(),
+        &running_on(&third, &topology, 9),
+    );
+    let mut committed = running_on(&fourth, &topology, 9);
+    committed = Allocation::new(
+        committed.id().clone(),
+        committed.workload().clone(),
+        committed.attempt(),
+        committed.epoch(),
+        committed.ranks().to_vec(),
+        Vec::new(),
+        None,
+        Vec::new(),
+        Vec::new(),
+        AllocationState::Committed,
+    )
+    .unwrap();
+    refused(&mut runtime, fourth, &committed);
+}
+
+#[test]
+fn an_engine_started_again_takes_up_where_the_store_is() {
+    let (mut runtime, mut factory) = runtime(None);
+    let gang = factory.training(8, 8, 1, None).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    runtime
+        .run_until(|runtime| runtime.allocation_of(&id).is_some(), 5, 1_000)
+        .unwrap()
+        .unwrap();
+    let allocation = runtime.allocation_of(&id).unwrap().id().clone();
+    assert!(runtime.engine().status().leader);
+    let cycles_before = runtime.engine().status().last_cycle.unwrap().number;
+
+    // A signal the engine has not acted on yet, and then the crash.
+    runtime
+        .push_signal(Signal::FabricReady {
+            allocation: allocation.clone(),
+        })
+        .unwrap();
+    let steps = runtime.steps();
+    let log_before = runtime.log().len();
+    runtime.restart_engine().unwrap();
+    assert_eq!(runtime.steps(), steps);
+    assert_eq!(runtime.log().len(), log_before, "the log stays");
+    assert!(
+        runtime.engine().inbox().is_empty(),
+        "the signal went with the engine"
+    );
+    assert!(!runtime.engine().status().leader);
+    assert!(runtime.engine().status().last_cycle.is_none());
+    // The store has what was decided: the new engine sees it at once.
+    assert_eq!(
+        runtime.allocation_of(&id).unwrap().state(),
+        AllocationState::Committed
+    );
+
+    // The old lease is still there: no cycle until it has run out.
+    let ttl = runtime.engine().config().leader.ttl.as_millis();
+    runtime.step().unwrap();
+    assert!(!runtime.engine().status().leader);
+    let led = runtime
+        .run_until(|runtime| runtime.engine().status().leader, 40, 1_000)
+        .unwrap()
+        .expect("the new engine leads once the lease is gone");
+    assert!(
+        led * 1_000 <= ttl + 2_000,
+        "after {led} s, with a lease of {ttl} ms"
+    );
+    // It carries on with the stored cycle counter, and with the work.
+    runtime.step().unwrap();
+    assert!(runtime.engine().status().last_cycle.unwrap().number > cycles_before);
+    assert_eq!(
+        runtime.allocation_of(&id).unwrap().state(),
+        AllocationState::Committed
+    );
+    runtime
+        .push_signal(Signal::FabricReady { allocation })
+        .unwrap();
+    runtime.advance(1_000);
+    runtime.step().unwrap();
+    runtime.step().unwrap();
+    assert_eq!(
+        runtime.allocation_of(&id).unwrap().state(),
+        AllocationState::FabricReady
+    );
+    assert!(runtime.check().is_empty(), "{:?}", runtime.check());
+}
+
+#[test]
+fn notices_are_kept_for_a_caller_that_is_its_own_agent() {
+    let (mut runtime, mut factory) = runtime(None);
+    assert!(runtime.take_notices().is_empty());
+    let gang = factory.training(8, 8, 1, None).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    runtime
+        .run_until(|runtime| runtime.allocation_of(&id).is_some(), 5, 1_000)
+        .unwrap()
+        .unwrap();
+    let allocation = runtime.allocation_of(&id).unwrap().id().clone();
+    for signal in [
+        Signal::FabricReady {
+            allocation: allocation.clone(),
+        },
+        Signal::Bound {
+            allocation: allocation.clone(),
+        },
+        Signal::Started {
+            allocation: allocation.clone(),
+        },
+    ] {
+        runtime.push_signal(signal).unwrap();
+        runtime.advance(1_000);
+        runtime.step().unwrap();
+    }
+    runtime.withdraw(&id).unwrap();
+    runtime.advance(1_000);
+    runtime.step().unwrap();
+    // The release that was asked for, once: taken is taken.
+    let notices = runtime.take_notices();
+    assert!(
+        notices.contains(&Notice::ReleaseRequested { allocation }),
+        "{notices:?}"
+    );
+    assert_eq!(notices.len(), runtime.log().notices().count());
+    assert!(runtime.take_notices().is_empty());
 }

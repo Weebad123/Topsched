@@ -37,6 +37,10 @@
 //! | --- | --- |
 //! | [`events`] | What happens, when, and in which order: [`SimEvent`](events::SimEvent), [`EventQueue`](events::EventQueue) and the [`VirtualClock`](events::VirtualClock). |
 //! | [`scenario`] | What a run is: the [`Scenario`](scenario::Scenario) file, read, checked and fingerprinted. |
+//! | [`world`] | Everything a run holds — the scheduler, the clock, the queue, the jobs — and what it does when something happens. |
+//! | [`agents`] | The fabric controller and the node agents: the signals an allocation's life is made of, each after its delay. |
+//! | [`faults`] | What is down, counted so that overlapping faults heal right, and the [injector](faults::injector) that carries a fault plan out. |
+//! | [`metrics`] | What a run is measured by: a histogram, the time of every GPU, samples, outcomes, counters and the summary. |
 //! | [`workload`] | The workloads of a run: [traces](workload::traces) imported, [arrivals](workload::arrivals) generated, and how a [job](workload::jobs) progresses and accounts for the GPU time it holds. |
 //!
 //! # Errors
@@ -56,12 +60,14 @@ use thiserror::Error;
 use topsched_testkit::invariants::{report, Violation};
 use topsched_testkit::TestkitError;
 
+pub mod agents;
 pub mod events;
+pub mod faults;
+pub mod metrics;
 pub mod scenario;
 pub mod workload;
-// Coming next: world (the simulated cluster), agents (node agents on
-// simulated hardware), faults (the injector and its catalogue),
-// metrics, runner, report, replay and compare.
+pub mod world;
+// Coming next: runner, report, replay and compare.
 
 pub use topsched_core;
 pub use topsched_runtime;

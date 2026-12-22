@@ -80,15 +80,20 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::{self, error::TryRecvError};
 
 use topsched_engine::engine::ENGINE_STORE_LIMITS;
+use topsched_engine::lifecycle_driver::cluster_models;
+use topsched_engine::topsched_core::admission::{PendingEntry, RunningEntry};
 use topsched_engine::topsched_core::prelude::{
-    Allocation, AllocationId, Clock, DecisionKind, DecisionRecord, DurationMs, ManualClock, Notice,
-    Revision, Signal, Timestamp, Workload, WorkloadId,
+    Allocation, AllocationId, AllocationState, Clock, ComponentRef, DecisionKind, DecisionRecord,
+    DurationMs, HealthRecord, ManualClock, Notice, Revision, Signal, Timestamp, Topology, Workload,
+    WorkloadId,
 };
 use topsched_engine::{
     submit_workload, withdraw_workload, CollectingSink, EngineConfig, EngineCore, EngineError,
-    Mirror, MirrorView, NoticeId, StepReport, WorkloadRecord,
+    Mirror, MirrorView, NoticeId, StepReport, WorkloadRecord, WorkloadStatus,
 };
-use topsched_store::{KvStore, MemoryStore};
+use topsched_store::{
+    Codec, Compare, JsonCodec, Key, KvStore, MemoryStore, Op, TxnRequest, SCHEMA_V1,
+};
 
 use super::agent::{AgentBehaviour, AgentEvent, AutoAgent};
 use super::Result;
@@ -157,6 +162,15 @@ pub enum Event {
         /// How many.
         decisions: u64,
     },
+    /// Something whoever drives the runtime wanted taken down: what
+    /// happened outside the scheduler, such as a job that failed, with
+    /// a short, stable name for the kind of thing and what it was.
+    Note {
+        /// The kind of thing.
+        code: String,
+        /// What happened.
+        detail: String,
+    },
 }
 
 impl Event {
@@ -170,6 +184,7 @@ impl Event {
             Self::Notice { .. } => "notice",
             Self::Decision(_) => "decision",
             Self::Lost { .. } => "lost",
+            Self::Note { .. } => "note",
         }
     }
 }
@@ -216,6 +231,21 @@ impl EventLog {
     #[must_use]
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// Adds the entries of `other` after those there are, in their
+    /// order: for a log that is taken from a runtime bit by bit.
+    pub fn append(&mut self, mut other: Self) {
+        self.entries.append(&mut other.entries);
+    }
+
+    /// The notes, in the order they were taken down: each with its
+    /// time, its code and its detail.
+    pub fn notes(&self) -> impl Iterator<Item = (Timestamp, &str, &str)> + '_ {
+        self.entries.iter().filter_map(|entry| match &entry.event {
+            Event::Note { code, detail } => Some((entry.at, code.as_str(), detail.as_str())),
+            _ => None,
+        })
     }
 
     /// How many entries there are.
@@ -345,6 +375,29 @@ pub struct SteppedRuntime {
     /// The cycle whose units are in the log: its number and its time.
     logged: Option<(u64, Timestamp)>,
     steps: u64,
+}
+
+/// A record as the engine stores it.
+fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    Ok(JsonCodec
+        .encode(value, SCHEMA_V1)
+        .map_err(EngineError::from)?)
+}
+
+/// Whether `component` is part of `topology`.
+fn has_component(topology: &Topology, component: ComponentRef) -> bool {
+    match component {
+        ComponentRef::Gpu(id) => topology.gpu(id).is_some(),
+        ComponentRef::Nic(id) => topology.nic(id).is_some(),
+        ComponentRef::Node(id) => topology.node(id).is_some(),
+        ComponentRef::Link(id) => topology.link(id).is_some(),
+        ComponentRef::Switch(id) => topology.switch(id).is_some(),
+        ComponentRef::Domain(id) => topology.domain(id).is_some(),
+        ComponentRef::Plane(id) => {
+            topology.nics().any(|nic| nic.plane() == id)
+                || topology.switches().any(|switch| switch.plane == Some(id))
+        }
+    }
 }
 
 impl fmt::Debug for SteppedRuntime {
@@ -482,6 +535,178 @@ impl SteppedRuntime {
             .map_err(|dropped| EngineError::Refused(format!("{dropped}: the inbox is full")))?;
         self.took(Sender::Caller, signal);
         Ok(())
+    }
+
+    /// Writes the health of a component, as the API's `set_health`
+    /// does: the record replaces whatever the store has of the
+    /// component. The engine learns of it at its next step.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] if the cluster has no such component.
+    pub fn set_health(&mut self, record: &HealthRecord) -> Result<Revision> {
+        let component = record.component();
+        if !has_component(&self.engine.mirror().topology, component) {
+            return Err(EngineError::Refused(format!(
+                "the cluster has no component {component:?}"
+            ))
+            .into());
+        }
+        let key = Key::health(&component).to_bytes();
+        let value = encode(record)?;
+        let written = self
+            .store
+            .txn(TxnRequest::when([]).then([Op::put(key, value)]))
+            .map_err(EngineError::from)?;
+        Ok(written.revision)
+    }
+
+    /// Puts a workload into the store as one that runs on
+    /// `allocation`, as if a cycle had placed it and it had started at
+    /// the time on the clock: for a cluster that is not empty when a
+    /// run begins. The engine learns of it at its next step.
+    ///
+    /// The workload is charged to its queue as borrowing nothing: the
+    /// caller sees to it that the queue's guarantee has the room.
+    ///
+    /// # Errors
+    ///
+    /// [`EngineError::Refused`] if the workload does not fit the
+    /// cluster's queues, the allocation is not a Running allocation of
+    /// the workload on GPUs of one model of the cluster, a workload of
+    /// that ID is already stored, or one of the GPUs is claimed.
+    /// Nothing is written then.
+    pub fn preload_running(
+        &mut self,
+        workload: Workload,
+        allocation: &Allocation,
+    ) -> Result<Revision> {
+        let now = self.clock.now();
+        let mirror = self.engine.mirror();
+        let id = workload.id().clone();
+        let refused = |why: String| EngineError::Refused(format!("workload {id}: {why}"));
+        if allocation.workload() != &id || allocation.state() != AllocationState::Running {
+            return Err(refused(format!(
+                "allocation {} is a {} allocation of workload {}",
+                allocation.id(),
+                allocation.state(),
+                allocation.workload()
+            ))
+            .into());
+        }
+        let gpus = allocation.gpus();
+        let mut models = gpus.iter().map(|gpu| {
+            mirror
+                .topology
+                .gpu(*gpu)
+                .map(|found| found.spec.model().clone())
+        });
+        let model = match models.next().flatten() {
+            Some(model) if models.all(|other| other.as_ref() == Some(&model)) => model,
+            _ => {
+                return Err(refused(format!(
+                    "allocation {} is not on GPUs of one model of the cluster",
+                    allocation.id()
+                ))
+                .into())
+            }
+        };
+        let mut started = PendingEntry::from_workload(
+            &workload,
+            &mirror.priorities,
+            &mirror.queue_registry,
+            &cluster_models(&mirror.topology),
+        )
+        .map_err(|error| refused(error.to_string()))?;
+        started.pending_since = started.pending_since.max(now);
+        let held = u32::try_from(gpus.len()).unwrap_or(u32::MAX);
+        let running = RunningEntry::starting(
+            &started,
+            allocation.id().clone(),
+            model,
+            held,
+            0,
+            workload.lifecycle().checkpoint_grace(),
+            now,
+        );
+        let record = WorkloadRecord {
+            spec: workload,
+            status: WorkloadStatus::Running { started, running },
+        };
+        let workload_key = Key::workload(&id).to_bytes();
+        let allocation_key = Key::allocation(allocation.id()).to_bytes();
+        let mut compares = vec![
+            Compare::missing(workload_key.clone()),
+            Compare::missing(allocation_key.clone()),
+        ];
+        let mut ops = vec![
+            Op::put(allocation_key, encode(allocation)?),
+            Op::put(workload_key, encode(&record)?),
+        ];
+        for gpu in gpus {
+            let claim = Key::gpu_claim(gpu).to_bytes();
+            compares.push(Compare::missing(claim.clone()));
+            ops.push(Op::put(claim, encode(allocation.id())?));
+        }
+        let written = self
+            .store
+            .txn(TxnRequest::when(compares).then(ops))
+            .map_err(EngineError::from)?;
+        if !written.succeeded {
+            return Err(refused(
+                "it is stored already, or a GPU of its allocation is claimed".into(),
+            )
+            .into());
+        }
+        let event = Event::Submission {
+            workload: id,
+            spec_hash: record.spec.spec_hash(),
+            gpus: record.spec.total_gpus(),
+            revision: written.revision,
+        };
+        self.log.record(self.steps, now, event);
+        Ok(written.revision)
+    }
+
+    /// Starts the engine again, as after a crash: the engine is
+    /// dropped as it stands and another is opened on the store, with
+    /// the same settings and under the same name.
+    ///
+    /// What the old engine held in memory is gone with it: the signals
+    /// in its inbox that no cycle had taken, and what it knew of its
+    /// own lease. The lease itself is still in the store, so the new
+    /// engine does not lead until the old lease has run out, as a
+    /// standby that takes over would not; everything a cycle carries
+    /// from one run to the next is in the store and is taken up. The
+    /// log, the clock and the store stay as they are, and an
+    /// [`AutoAgent`] begins again from what the store shows.
+    ///
+    /// # Errors
+    ///
+    /// As [`EngineCore::open`]. The old engine stays if a new one
+    /// cannot be opened.
+    pub fn restart_engine(&mut self) -> Result<()> {
+        let config = self.engine.config().clone();
+        let engine = EngineCore::open(
+            config,
+            self.store.clone() as Arc<dyn KvStore>,
+            self.sink.clone(),
+        )?;
+        self.decisions = engine.decision_broadcast().subscribe();
+        self.engine = engine;
+        self.logged = None;
+        if let Some(agent) = &mut self.agent {
+            agent.resync();
+        }
+        Ok(())
+    }
+
+    /// The notices of the steps since they were last taken, oldest
+    /// first: for a caller that stands in for the world outside the
+    /// scheduler itself, where the runtime has no agent to show them
+    /// to. With an agent, the agent has taken them.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.unseen)
     }
 
     /// Takes down a signal the inbox took.

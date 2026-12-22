@@ -1037,7 +1037,8 @@ pub fn health_noise(
 }
 
 /// The GPU model most GPUs of `topology` are of.
-pub(crate) fn main_model(topology: &Topology) -> Option<GpuModel> {
+#[must_use]
+pub fn main_model(topology: &Topology) -> Option<GpuModel> {
     let mut counts: BTreeMap<&GpuModel, usize> = BTreeMap::new();
     for gpu in topology.gpus() {
         *counts.entry(gpu.spec.model()).or_default() += 1;
@@ -1049,7 +1050,8 @@ pub(crate) fn main_model(topology: &Topology) -> Option<GpuModel> {
 }
 
 /// The size of the largest NVLink domain of `topology`.
-pub(crate) fn largest_nvlink_domain(topology: &Topology) -> u32 {
+#[must_use]
+pub fn largest_nvlink_domain(topology: &Topology) -> u32 {
     topology
         .domains_at(TopologyLevel::NvlinkDomain)
         .iter()

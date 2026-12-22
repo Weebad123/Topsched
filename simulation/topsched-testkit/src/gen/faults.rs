@@ -232,11 +232,13 @@ pub enum FaultEvent {
         /// The link.
         link: LinkId,
     },
-    /// A link goes down and up again `count` times, every `period_ms`.
+    /// A link goes down and up again `count` times: down for
+    /// `period_ms`, then up for `period_ms`, and so on.
     LinkFlap {
         /// The link.
         link: LinkId,
-        /// The time from one going down to the next.
+        /// How long the link stays down, and then how long it stays up
+        /// before it goes down the next time.
         period_ms: u64,
         /// How many times.
         count: u32,

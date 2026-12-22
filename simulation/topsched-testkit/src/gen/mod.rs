@@ -77,8 +77,8 @@ pub use self::faults::{
     FaultPlan,
 };
 pub use self::topology::{
-    allocation_of, health_noise, irregular, occupancy, random_spec, to_explicit, BackgroundJob,
-    Family, OccupancyPattern, ScaleBounds,
+    allocation_of, health_noise, irregular, largest_nvlink_domain, main_model, occupancy,
+    random_spec, to_explicit, BackgroundJob, Family, OccupancyPattern, ScaleBounds,
 };
 pub use self::workload::{
     comm_profile_for, fragmentation_trap, generate, quota_storm, shape_for, starvation_trap,

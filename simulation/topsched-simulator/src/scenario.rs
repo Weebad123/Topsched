@@ -1037,7 +1037,9 @@ impl Scenario {
 
 /// The document in the YAML or JSON file at `path`, or why it is not
 /// one: with the path of the field at fault in it.
-fn read_document<T: serde::de::DeserializeOwned>(path: &Path) -> core::result::Result<T, String> {
+pub(crate) fn read_document<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> core::result::Result<T, String> {
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let value: Value = serde_norway::from_str(&text).map_err(|error| error.to_string())?;
     serde_path_to_error::deserialize(value).map_err(|error| {

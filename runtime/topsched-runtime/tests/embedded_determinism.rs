@@ -322,6 +322,8 @@ fn the_log_says_what_happened() {
                     _ => {}
                 },
                 Event::Lost { .. } => panic!("{context}: decisions were lost"),
+                // Nobody takes notes in these runs.
+                Event::Note { .. } => panic!("{context}: a note nobody took: {entry:?}"),
             }
         }
         // Every unit carries one decision.

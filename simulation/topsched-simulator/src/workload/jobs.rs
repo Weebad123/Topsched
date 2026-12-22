@@ -1202,6 +1202,26 @@ impl JobState {
         Ok(next.step(Vec::new(), None))
     }
 
+    /// The allocation the job was placed on is rolled back at `now`,
+    /// before the job started on it: the job waits as it waited —
+    /// Waiting, or Paused with the progress it has if it ran before —
+    /// and nothing is lost, for nothing was done. The generation is
+    /// raised, so that whatever was under way for the allocation is
+    /// stale.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Runtime`] if the job is on an allocation: one that
+    /// has started is released, not rolled back.
+    pub fn on_rolled_back(&self, now: u64) -> Result<Step> {
+        let mut next = self.at(now)?;
+        if next.allocation.is_some() {
+            return Err(self.not_now("it cannot be rolled back"));
+        }
+        next.generation += 1;
+        Ok(next.step(Vec::new(), None))
+    }
+
     /// The job's allocation holds `gpus` GPUs from `now` on, on which
     /// it runs at `speed_bp`: a service was resized, or a spare was
     /// given up. The generation is raised, and a job that is running
@@ -1556,6 +1576,29 @@ mod tests {
         job.advance(31_000).unwrap();
         assert_eq!(job.accounting().allocated, 8 * 30_000 + 12 * 1_000);
         assert!(job.accounting().is_conserved());
+    }
+
+    #[test]
+    fn a_rollback_before_the_start_loses_nothing_and_makes_what_was_under_way_stale() {
+        let waiting = JobState::new(&training(5_000), &config());
+        let rolled = waiting.on_rolled_back(700).unwrap();
+        assert_eq!(rolled.state.phase(), JobPhase::Waiting);
+        assert_eq!(rolled.state.generation(), 1);
+        assert_eq!(*rolled.state.accounting(), JobAccounting::default());
+        assert!(rolled.schedule.is_empty() && rolled.effect.is_none());
+        // One that ran before keeps what it has.
+        let job = waiting.on_started(0, &held(2), 10_000).unwrap().state;
+        let asked = job.on_checkpoint_requested(650).unwrap().state;
+        let released = asked.on_released(900).unwrap().state;
+        let rolled = released.on_rolled_back(2_000).unwrap().state;
+        assert_eq!(
+            (rolled.phase(), rolled.progress_ms()),
+            (JobPhase::Paused, 600)
+        );
+        assert_eq!(rolled.generation(), released.generation() + 1);
+        assert_eq!(rolled.accounting(), released.accounting());
+        // One that has started is not rolled back.
+        assert!(job.on_rolled_back(100).is_err());
     }
 
     #[test]

@@ -245,6 +245,32 @@ impl WorkloadCtx {
         ))
     }
 
+    /// The context of `topology` shared out among the `tenants`,
+    /// `queues` and `classes` given, with the root seed of `config`:
+    /// for a tenancy that is none of the presets. The workloads ask
+    /// for the model most of the cluster's GPUs are.
+    ///
+    /// # Errors
+    ///
+    /// [`TestkitError::Unsatisfiable`] if the cluster has no GPU or
+    /// there is no queue.
+    pub fn from_parts(
+        config: &GenConfig,
+        topology: &Topology,
+        tenants: Vec<Tenant>,
+        queues: Vec<Queue>,
+        classes: Vec<PriorityClass>,
+    ) -> Result<Self> {
+        let model = main_model(topology)
+            .ok_or_else(|| TestkitError::Unsatisfiable("the cluster has no GPU".into()))?;
+        if queues.is_empty() {
+            return Err(TestkitError::Unsatisfiable(
+                "the tenancy has no queue".into(),
+            ));
+        }
+        Ok(Self::of(config, topology, tenants, queues, classes, model))
+    }
+
     /// The context of the tenancy of `bundle` on `topology`, its
     /// cluster.
     #[must_use]
