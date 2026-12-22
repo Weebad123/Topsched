@@ -37,6 +37,7 @@
 //! | --- | --- |
 //! | [`events`] | What happens, when, and in which order: [`SimEvent`](events::SimEvent), [`EventQueue`](events::EventQueue) and the [`VirtualClock`](events::VirtualClock). |
 //! | [`scenario`] | What a run is: the [`Scenario`](scenario::Scenario) file, read, checked and fingerprinted. |
+//! | [`workload`] | The workloads of a run: [traces](workload::traces) imported, [arrivals](workload::arrivals) generated, and how a [job](workload::jobs) progresses and accounts for the GPU time it holds. |
 //!
 //! # Errors
 //!
@@ -57,10 +58,10 @@ use topsched_testkit::TestkitError;
 
 pub mod events;
 pub mod scenario;
-// Coming next: workload (arrivals, the job model, traces), world (the
-// simulated cluster), agents (node agents on simulated hardware),
-// faults (the injector and its catalogue), metrics, runner, report,
-// replay and compare.
+pub mod workload;
+// Coming next: world (the simulated cluster), agents (node agents on
+// simulated hardware), faults (the injector and its catalogue),
+// metrics, runner, report, replay and compare.
 
 pub use topsched_core;
 pub use topsched_runtime;

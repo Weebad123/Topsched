@@ -1,0 +1,11 @@
+{"submit_ms": 5000, "kind": "training", "gpus": 16, "runtime_ms": 7200000}
+{"submit_ms": 9000, "kind": "inference", "gpus": 8, "runtime_ms": 86400000, "replicas": 2, "queue": "platform", "priority": "high", "id": "svc-a"}
+
+{"submit_ms": 7000, "kind": "training", "gpus": 0, "runtime_ms": 1000}
+{"submit_ms": 7500, "kind": "training", "gpus": 4, "runtime_ms": 0}
+{"submit_ms": 6000, "kind": "training", "gpus": 128, "runtime_ms": 1000}
+{"submit_ms": 3000, "kind": "batch", "gpus": 6, "runtime_ms": 60000, "tp": 2, "queue": "research-prod", "priority": "low"}
+{"submit_ms": 9000, "kind": "inference", "gpus": 12, "runtime_ms": 3600000}
+{"submit_ms": 12000, "kind": "training", "gpus": 64, "runtime_ms": 1800000, "tp": 8, "replicas": 8}
+{"submit_ms": 12500, "kind": "interactive", "gpus": 1, "runtime_ms": 900000, "id": "notebook"}
+{"submit_ms": 20000, "kind": "training", "gpus": 3, "runtime_ms": 45000, "replicas": 3}

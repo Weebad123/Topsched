@@ -67,6 +67,9 @@ use topsched_testkit::gen::{FaultModel, FaultPlan, LogUniform, OccupancyPattern,
 use topsched_testkit::invariants::canonical_json;
 use topsched_testkit::Seed;
 
+pub use crate::workload::arrivals::ArrivalPattern;
+pub use crate::workload::jobs::JobModelConfig;
+pub use crate::workload::traces::TraceFormat;
 use crate::{Result, SimError};
 
 /// The most of the cluster background jobs may hold, in basis points.
@@ -232,7 +235,8 @@ pub enum WorkloadSource {
         /// What is drawn. Default the testkit's default mix.
         #[serde(default)]
         dist: WorkloadDist,
-        /// When they arrive.
+        /// When they arrive: drawn from the scenario's seed, in its
+        /// `arrivals` stream.
         arrivals: ArrivalPattern,
         /// How many, at most. Default as many as arrive before the
         /// horizon.
@@ -244,11 +248,12 @@ pub enum WorkloadSource {
     Trace {
         /// The file.
         path: PathBuf,
-        /// How it is written.
+        /// How it is written: `native_jsonl`, or `{ csv: { ... } }`
+        /// with a mapping of the file's columns.
         format: TraceFormat,
-        /// How fast the trace's time runs, in basis points of real
-        /// speed: 10 000 as recorded, 20 000 twice as fast. Default
-        /// 10 000; above zero.
+        /// How fast the trace's clock runs, in basis points of the
+        /// speed it was recorded at: at 20 000 the workloads arrive
+        /// twice as close together. Default 10 000; above zero.
         #[serde(default = "real_speed")]
         time_scale_bp: u32,
         /// How many workloads of it to take, at most. Default all.
@@ -270,54 +275,6 @@ pub enum WorkloadSource {
 
 fn real_speed() -> u32 {
     FULL_BP
-}
-
-/// When the workloads of a [synthetic](WorkloadSource::Synthetic)
-/// source arrive. The gaps are drawn from the scenario's seed, in its
-/// `arrivals` stream.
-///
-/// This placeholder of the workload model's arrival patterns moves to
-/// the `workload::arrivals` module when that is written, and stays
-/// named here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum ArrivalPattern {
-    /// One at a time, the gaps between them drawn from an exponential
-    /// distribution of mean `mean_gap_ms`: a Poisson process.
-    Poisson {
-        /// The mean gap, in milliseconds. Above zero.
-        mean_gap_ms: u64,
-    },
-    /// One every `every_ms`, the first at the start.
-    Fixed {
-        /// The gap, in milliseconds. Above zero.
-        every_ms: u64,
-    },
-    /// `size` at once every `every_ms`, the first burst at the start.
-    Burst {
-        /// How many at once. Above zero.
-        size: u32,
-        /// The gap between bursts, in milliseconds. Above zero.
-        every_ms: u64,
-    },
-    /// All of them at the start. The source must say how many.
-    AllAtStart,
-}
-
-/// How a [trace](WorkloadSource::Trace) is written.
-///
-/// This placeholder of the workload model's trace readers moves to the
-/// `workload::traces` module when that is written, and stays named
-/// here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TraceFormat {
-    /// One [`TimedWorkload`] in JSON a line, as a run records the
-    /// workloads it handed in.
-    Jsonl,
-    /// Comma-separated values with a header line: `submit_ms`, `gpus`
-    /// and `runtime_ms`, and optionally `queue` and `class`.
-    Csv,
 }
 
 /// A workload, and when it arrives.
@@ -347,31 +304,6 @@ pub enum AdversarialSet {
     /// Every queue asks for its whole limit at once:
     /// [`quota_storm`](topsched_testkit::gen::quota_storm).
     QuotaStorm,
-}
-
-/// How jobs behave once they run.
-///
-/// This placeholder of the job model moves to the `workload::jobs`
-/// module when that is written, and stays named here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct JobModelConfig {
-    /// How often a training job writes a checkpoint, in milliseconds;
-    /// 0 for never. Default 30 minutes.
-    pub checkpoint_every_ms: u64,
-    /// How far a job's runtime may stray from what it expects, either
-    /// way, in basis points: at most 10 000. Default 0: every job runs
-    /// as long as it said.
-    pub runtime_jitter_bp: u32,
-}
-
-impl Default for JobModelConfig {
-    fn default() -> Self {
-        Self {
-            checkpoint_every_ms: 30 * 60 * 1_000,
-            runtime_jitter_bp: 0,
-        }
-    }
 }
 
 /// The faults of a run.
@@ -807,12 +739,15 @@ impl Scenario {
     /// * every queue and class the workloads name is in the tenancy,
     ///   and every queue they may be handed to allows every class they
     ///   may have; shares are at most 10 000 basis points; sizes,
-    ///   replicas and runtimes can be drawn; arrival gaps and the
-    ///   trace's speed are above zero; explicit workloads arrive by the
-    ///   horizon, once each;
-    /// * job jitter is at most 10 000 basis points, a fault model's
-    ///   shares are too and its repairs take a span of time that is
-    ///   one, and every delay of the agents is one;
+    ///   replicas and runtimes can be drawn; the arrival pattern is
+    ///   [one](ArrivalPattern::problems); a trace's speed is above
+    ///   zero and its CSV mapping is
+    ///   [one](crate::workload::traces::CsvMapping::problems); explicit
+    ///   workloads arrive by the horizon, once each;
+    /// * the communication share of the job model is at most 10 000
+    ///   basis points, a fault model's shares are too and its repairs
+    ///   take a span of time that is one, and every delay of the
+    ///   agents is one;
     /// * the cycle interval is above zero and at least the shortest
     ///   gap, the sample interval is above zero and at most the
     ///   horizon, and the run stops after some events.
@@ -915,32 +850,26 @@ impl Scenario {
                 for problem in dist_problems(dist, &queues, &classes) {
                     found.push(problem.at("dist").at("synthetic").at("workloads"));
                 }
-                let mut wrong =
-                    |path: &str, message: String| found.push(SimError::scenario(path, message));
-                let gap = |path: &str, value: u64| (value == 0).then(|| path.to_owned());
-                let zero = match *arrivals {
-                    ArrivalPattern::Poisson { mean_gap_ms } => {
-                        gap("poisson.mean_gap_ms", mean_gap_ms)
-                    }
-                    ArrivalPattern::Fixed { every_ms } => gap("fixed.every_ms", every_ms),
-                    ArrivalPattern::Burst { size, every_ms } => gap("burst.size", u64::from(size))
-                        .or_else(|| gap("burst.every_ms", every_ms)),
-                    ArrivalPattern::AllAtStart => None,
-                };
-                if let Some(field) = zero {
-                    wrong(
-                        &format!("workloads.synthetic.arrivals.{field}"),
-                        "must be above zero".into(),
-                    );
+                for problem in arrivals.problems() {
+                    found.push(problem.at("arrivals").at("synthetic").at("workloads"));
                 }
-                if matches!(arrivals, ArrivalPattern::AllAtStart) && count.is_none() {
-                    wrong(
+                if *count == Some(0) {
+                    found.push(SimError::scenario(
                         "workloads.synthetic.count",
-                        "arrivals all at the start need a count".into(),
-                    );
+                        "must be above zero: leave it out for as many as arrive",
+                    ));
                 }
             }
-            WorkloadSource::Trace { time_scale_bp, .. } => {
+            WorkloadSource::Trace {
+                format,
+                time_scale_bp,
+                ..
+            } => {
+                if let TraceFormat::Csv(mapping) = format {
+                    for problem in mapping.problems() {
+                        found.push(problem.at("csv").at("format").at("trace").at("workloads"));
+                    }
+                }
                 if *time_scale_bp == 0 {
                     found.push(SimError::scenario(
                         "workloads.trace.time_scale_bp",
@@ -1015,16 +944,10 @@ impl Scenario {
             }
         }
 
-        let mut wrong = |path: &str, message: String| found.push(SimError::scenario(path, message));
-        if self.jobs.runtime_jitter_bp > FULL_BP {
-            wrong(
-                "jobs.runtime_jitter_bp",
-                format!(
-                    "{} is more than {FULL_BP} basis points",
-                    self.jobs.runtime_jitter_bp
-                ),
-            );
+        for problem in self.jobs.problems() {
+            found.push(problem.at("jobs"));
         }
+        let mut wrong = |path: &str, message: String| found.push(SimError::scenario(path, message));
         if let FaultSource::Model(model) = &self.faults {
             if model.correlated_bp > FULL_BP {
                 wrong(
@@ -1260,7 +1183,7 @@ horizon_ms: 3600000
 cluster: { preset: tiny }
 workloads:
   synthetic:
-    arrivals: { fixed: { every_ms: 60000 } }
+    arrivals: { fixed: { gap_ms: 60000 } }
 ";
 
     #[test]

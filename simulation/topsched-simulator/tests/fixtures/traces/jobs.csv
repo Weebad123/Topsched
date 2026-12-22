@@ -1,0 +1,10 @@
+job_id,user,submitted,gpus,started,finished,type,vc,note
+j-1,alice,100,8,110,3710,training,research-batch,plain
+j-2,"bob, jr.",100.5,4,120.25,720.75,inference,platform,"says ""hi"", twice"
+j-3,carol,130,2,140,200,,,"a note
+over two lines"
+j-4,dave,90,16,95,,training,research-prod,never finished
+j-5,erin,150,,160,170,training,,cpu only
+j-6,frank,160,1,165,465,Batch,,small
+j-7,"grace",200,32,200,200,training,,instant
+j-8,heidi,210.999,2,211,811.5,INTERACTIVE,research-prod,"trailing, comma,"

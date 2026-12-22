@@ -51,7 +51,13 @@ workloads:
       spares_bp: 1000
     arrivals: { poisson: { mean_gap_ms: 30000 } }
     count: 100
-jobs: { checkpoint_every_ms: 1800000, runtime_jitter_bp: 0 }
+jobs:
+  comm_share_bp: 3000
+  checkpoint_every_ms: 1800000
+  checkpoint_cost_ms: 60000
+  restore_cost_ms: 120000
+  startup_ms: 30000
+  inference_runtime: expected
 faults:
   model:
     rate_per_million_gpu_hours: 20
@@ -607,39 +613,80 @@ fn cases() -> Vec<Case> {
         ),
         case(
             "the fixed gap is above zero",
+            "workloads.synthetic.arrivals.fixed.gap_ms",
+            to(
+                "/workloads/synthetic/arrivals",
+                json!({"fixed": {"gap_ms": 0}}),
+            ),
+        ),
+        case(
+            "no field of a pattern is unknown",
             "workloads.synthetic.arrivals.fixed.every_ms",
             to(
                 "/workloads/synthetic/arrivals",
-                json!({"fixed": {"every_ms": 0}}),
+                json!({"fixed": {"every_ms": 5}}),
+            ),
+        ),
+        case(
+            "the diurnal gap is above zero",
+            "workloads.synthetic.arrivals.diurnal.mean_gap_ms",
+            to(
+                "/workloads/synthetic/arrivals",
+                json!({"diurnal": {"mean_gap_ms": 0, "peak_to_trough_bp": 30000, "period_ms": 86400000, "phase_ms": 0}}),
+            ),
+        ),
+        case(
+            "the diurnal period is above zero",
+            "workloads.synthetic.arrivals.diurnal.period_ms",
+            to(
+                "/workloads/synthetic/arrivals",
+                json!({"diurnal": {"mean_gap_ms": 1000, "peak_to_trough_bp": 30000, "period_ms": 0, "phase_ms": 0}}),
+            ),
+        ),
+        case(
+            "the peak is at least the trough",
+            "workloads.synthetic.arrivals.diurnal.peak_to_trough_bp",
+            to(
+                "/workloads/synthetic/arrivals",
+                json!({"diurnal": {"mean_gap_ms": 1000, "peak_to_trough_bp": 9999, "period_ms": 86400000, "phase_ms": 0}}),
             ),
         ),
         case(
             "a burst has workloads",
-            "workloads.synthetic.arrivals.burst.size",
+            "workloads.synthetic.arrivals.bursts.burst_size",
             to(
                 "/workloads/synthetic/arrivals",
-                json!({"burst": {"size": 0, "every_ms": 1000}}),
+                json!({"bursts": {"base_mean_gap_ms": 0, "burst_every_ms": 1000, "burst_size": 0, "burst_spread_ms": 0}}),
             ),
         ),
         case(
-            "the burst gap is above zero",
-            "workloads.synthetic.arrivals.burst.every_ms",
+            "the time between bursts is above zero",
+            "workloads.synthetic.arrivals.bursts.burst_every_ms",
             to(
                 "/workloads/synthetic/arrivals",
-                json!({"burst": {"size": 4, "every_ms": 0}}),
+                json!({"bursts": {"base_mean_gap_ms": 500, "burst_every_ms": 0, "burst_size": 4, "burst_spread_ms": 100}}),
             ),
         ),
         case(
-            "all at the start needs a count",
+            "a closed loop has users",
+            "workloads.synthetic.arrivals.closed_loop.users",
+            to(
+                "/workloads/synthetic/arrivals",
+                json!({"closed_loop": {"users": 0, "think_ms": [1000, 2000]}}),
+            ),
+        ),
+        case(
+            "users think for a span",
+            "workloads.synthetic.arrivals.closed_loop.think_ms",
+            to(
+                "/workloads/synthetic/arrivals",
+                json!({"closed_loop": {"users": 4, "think_ms": [2000, 1000]}}),
+            ),
+        ),
+        case(
+            "a count is above zero",
             "workloads.synthetic.count",
-            |scenario| {
-                set(
-                    scenario,
-                    "/workloads/synthetic/arrivals",
-                    json!("all_at_start"),
-                );
-                set(scenario, "/workloads/synthetic/count", Value::Null);
-            },
+            to("/workloads/synthetic/count", json!(0)),
         ),
         // A trace.
         case(
@@ -647,7 +694,39 @@ fn cases() -> Vec<Case> {
             "workloads.trace.time_scale_bp",
             to(
                 "/workloads",
-                json!({"trace": {"path": "t.jsonl", "format": "jsonl", "time_scale_bp": 0}}),
+                json!({"trace": {"path": "t.jsonl", "format": "native_jsonl", "time_scale_bp": 0}}),
+            ),
+        ),
+        case(
+            "a CSV mapping says how long jobs run",
+            "workloads.trace.format.csv.runtime_col",
+            to(
+                "/workloads",
+                json!({"trace": {"path": "t.csv", "format": {"csv": {"submit_col": 0, "gpus_col": 1}}}}),
+            ),
+        ),
+        case(
+            "a CSV mapping gives the runtime one way",
+            "workloads.trace.format.csv.end_col",
+            to(
+                "/workloads",
+                json!({"trace": {"path": "t.csv", "format": {"csv": {"submit_col": 0, "gpus_col": 1, "start_col": 2}}}}),
+            ),
+        ),
+        case(
+            "a named column needs a header",
+            "workloads.trace.format.csv.gpus_col",
+            to(
+                "/workloads",
+                json!({"trace": {"path": "t.csv", "format": {"csv": {"has_header": false, "submit_col": 0, "gpus_col": "gpus", "runtime_col": 2}}}}),
+            ),
+        ),
+        case(
+            "no field of a mapping is unknown",
+            "workloads.trace.format.csv.submit_column",
+            to(
+                "/workloads",
+                json!({"trace": {"path": "t.csv", "format": {"csv": {"submit_column": 0, "submit_col": 0, "gpus_col": 1, "runtime_col": 2}}}}),
             ),
         ),
         case(
@@ -722,9 +801,19 @@ fn cases() -> Vec<Case> {
         ),
         // Jobs, faults and agents.
         case(
-            "jitter is at most 10 000 bp",
+            "the communication share is at most 10 000 bp",
+            "jobs.comm_share_bp",
+            to("/jobs/comm_share_bp", json!(10_001)),
+        ),
+        case(
+            "no field of the job model is unknown",
             "jobs.runtime_jitter_bp",
-            to("/jobs/runtime_jitter_bp", json!(10_001)),
+            to("/jobs/runtime_jitter_bp", json!(0)),
+        ),
+        case(
+            "an inference runtime is one",
+            "jobs.inference_runtime",
+            to("/jobs/inference_runtime", json!("forever")),
         ),
         case(
             "the correlated share is at most 10 000 bp",
@@ -894,7 +983,7 @@ horizon_ms: 3600000
 cluster: { file: inputs/cluster.json }
 policy: { file: inputs/policy.toml }
 workloads:
-  trace: { path: inputs/trace.jsonl, format: jsonl }
+  trace: { path: inputs/trace.jsonl, format: native_jsonl }
 faults: { plan: inputs/plan.json }
 "#;
     std::fs::write(dir.join("with-files.yaml"), text).unwrap();
@@ -967,7 +1056,7 @@ faults: { plan: inputs/plan.json }
 
 /// Edits of one field of the full scenario, each written as the line it
 /// changes: the line as it is, and as it becomes.
-const EDITS: [(&str, &str, &str); 30] = [
+const EDITS: [(&str, &str, &str); 35] = [
     ("name", "name: full", "name: fuller"),
     (
         "description",
@@ -1037,17 +1126,42 @@ const EDITS: [(&str, &str, &str); 30] = [
         "      spares_bp: 1000",
         "      spares_bp: 1001",
     ),
-    ("arrivals", "mean_gap_ms: 30000", "mean_gap_ms: 30001"),
+    (
+        "arrivals",
+        "poisson: { mean_gap_ms: 30000 }",
+        "poisson: { mean_gap_ms: 30001 }",
+    ),
     ("count", "    count: 100", "    count: 101"),
+    (
+        "jobs.comm_share_bp",
+        "  comm_share_bp: 3000",
+        "  comm_share_bp: 3001",
+    ),
     (
         "jobs.checkpoint_every_ms",
         "checkpoint_every_ms: 1800000",
         "checkpoint_every_ms: 900000",
     ),
     (
-        "jobs.runtime_jitter_bp",
-        "runtime_jitter_bp: 0",
-        "runtime_jitter_bp: 500",
+        "jobs.checkpoint_cost_ms",
+        "checkpoint_cost_ms: 60000",
+        "checkpoint_cost_ms: 60001",
+    ),
+    (
+        "jobs.restore_cost_ms",
+        "restore_cost_ms: 120000",
+        "restore_cost_ms: 0",
+    ),
+    ("jobs.startup_ms", "startup_ms: 30000", "startup_ms: 31000"),
+    (
+        "jobs.inference_runtime",
+        "inference_runtime: expected",
+        "inference_runtime: unbounded",
+    ),
+    (
+        "arrivals.pattern",
+        "arrivals: { poisson: { mean_gap_ms: 30000 } }",
+        "arrivals: { diurnal: { mean_gap_ms: 30000, peak_to_trough_bp: 30000, period_ms: 86400000, phase_ms: 0 } }",
     ),
     (
         "faults.model.rate",
@@ -1176,7 +1290,7 @@ fn scenarios_that_say_the_same_have_one_fingerprint() {
     let mut without_defaults = Vec::new();
     let mut in_agents = false;
     for line in FULL.lines() {
-        if line.starts_with("agents:") {
+        if line.starts_with("agents:") || line.starts_with("jobs:") {
             in_agents = true;
         } else if !line.starts_with(' ') {
             in_agents = false;
