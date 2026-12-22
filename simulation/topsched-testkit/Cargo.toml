@@ -21,7 +21,6 @@ proptest = "1.12.0"
 # Fault plans, workload distributions and fixtures are written to and
 # read from files.
 serde = { version = "1", features = ["derive"] }
-thiserror = "2"
-
-[dev-dependencies]
+# Canonical JSON, for comparing what two runs returned.
 serde_json = "1"
+thiserror = "2"

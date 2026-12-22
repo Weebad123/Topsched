@@ -11,7 +11,7 @@
 //! | [`gen`] | Generators that scale: clusters of a family and size, irregular fabrics, background occupancy, health noise, workload streams and adversarial sets, fault plans at measured rates. One root seed, a separate stream for each. |
 //! | [`fixtures`] | Small clusters built by hand, with their GPU counts, distances and largest gangs known in advance; and a builder that puts a cluster into a known state through deltas. |
 //! | `golden` | Golden files. To come. |
-//! | `invariants` | Checks of what must always hold. To come. |
+//! | [`invariants`] | What must always hold: invariants of a cluster's state, of the store and of a run's event log, each worked out from the raw facts; sets of them to check together; and checks that a function is deterministic. |
 //!
 //! # Randomness that can be repeated
 //!
@@ -52,7 +52,6 @@ pub mod fixtures;
 pub mod gen;
 #[allow(missing_docs)]
 pub mod golden;
-#[allow(missing_docs)]
 pub mod invariants;
 
 pub use topsched_core;
