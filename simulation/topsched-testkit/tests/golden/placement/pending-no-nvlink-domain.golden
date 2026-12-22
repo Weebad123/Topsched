@@ -1,0 +1,4 @@
+# pending-no-nvlink-domain: a group larger than any NVLink domain: pending, with reasons
+# fixture two_node_two_rail; training [worker 1x4 tp4 pp1 dp1] of 4 GPU(s)
+pending:
+NO_NVLINK_DOMAIN_FITS: role worker

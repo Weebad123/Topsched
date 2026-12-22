@@ -1,0 +1,4 @@
+# split-refused-over-bandwidth: a gang too large for a zone asks more of the uplinks than they admit
+# fixture oversubscribed_two_zone; training [worker 3x4 tp4 pp1 dp3] of 12 GPU(s)
+pending:
+BANDWIDTH_EXCEEDED at leaf z0 (x2): link 16 needs 800000 Mbps and has 360000 Mbps of room

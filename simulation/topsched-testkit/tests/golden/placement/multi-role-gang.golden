@@ -1,0 +1,7 @@
+# multi-role-gang: a gang of two role sets, ranks role by role
+# fixture oversubscribed_two_zone; training [coordinator 1x2, worker 2x4 tp4 pp1 dp2] of 10 GPU(s)
+z0/nvl0  n0[0 1 . .]
+z1/nvl2  n2[2 3 4 5]
+z1/nvl3  n3[6 7 8 9]
+roles: coordinator 0-1, worker 2-9
+ranks 10, spares 0 | hops max 3, 0 pair(s) not joined | leaf domains 2, oversubscribed crossings 2 | rails aligned 6/10 | planes 0

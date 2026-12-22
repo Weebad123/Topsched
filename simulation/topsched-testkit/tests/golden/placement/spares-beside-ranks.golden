@@ -1,0 +1,4 @@
+# spares-beside-ranks: hot spares are held beside the ranks
+# fixture one_nvl72_rack; training [worker 4x4 tp4 pp1 dp4] of 16 GPU(s)
+su0/rack0  t0[ 0  1  2  3]  t1[ 4  5  6  7]  t2[ 8  9 10 11]  t3[12 13 14 15]  t4[ s  s  .  .]
+ranks 16, spares 2 | hops max 0, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 16/16 | planes 0,2

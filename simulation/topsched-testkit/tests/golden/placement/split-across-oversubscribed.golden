@@ -1,0 +1,5 @@
+# split-across-oversubscribed: a gang with three GPUs free in each zone crosses the oversubscribed boundary
+# fixture oversubscribed_two_zone; training [worker 2x3 tp3 pp1 dp2] of 6 GPU(s)
+z0/nvl1  n1[. 0 1 2]
+z1/nvl3  n3[. 3 4 5]
+ranks 6, spares 0 | hops max 3, 0 pair(s) not joined | leaf domains 2, oversubscribed crossings 2 | rails aligned 6/6 | planes 0 | reserved link/16 300000 Mbps, link/17 300000 Mbps, link/18 300000 Mbps, link/19 300000 Mbps

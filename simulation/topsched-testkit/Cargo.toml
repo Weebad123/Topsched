@@ -1,6 +1,6 @@
 [package]
 name = "topsched-testkit"
-description = "The shared testing toolkit of topsched: repeatable randomness, proptest strategies, scalable generators and small hand-built fixtures."
+description = "The shared testing toolkit of topsched: repeatable randomness, proptest strategies, scalable generators, hand-built fixtures, invariants, golden files and a property harness with delta debugging."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,7 @@ proptest = "1.12.0"
 # Fault plans, workload distributions and fixtures are written to and
 # read from files.
 serde = { version = "1", features = ["derive"] }
-# Canonical JSON, for comparing what two runs returned.
+# Canonical JSON, for comparing what two runs returned; and the files
+# golden comparisons and failing property runs leave.
 serde_json = "1"
 thiserror = "2"

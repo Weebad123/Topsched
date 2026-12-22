@@ -1,0 +1,4 @@
+# exclusive-node: a workload that wants its hosts to itself takes the empty one
+# fixture dual_plane_small; training [worker 1x2 tp2 pp1 dp1] of 2 GPU(s)
+seg0/nvl1  n1[0 1 . .]
+ranks 2, spares 0 | hops max 0, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 2/2 | planes 0

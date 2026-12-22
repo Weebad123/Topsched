@@ -1,0 +1,5 @@
+# plane-pinned: every rank sends on the plane asked for
+# fixture dual_plane_small; training [worker 2x4 tp4 pp1 dp2] of 8 GPU(s)
+seg0/nvl0  n0[0 1 2 3]
+seg0/nvl1  n1[4 5 6 7]
+ranks 8, spares 0 | hops max 1, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 8/8 | planes 1

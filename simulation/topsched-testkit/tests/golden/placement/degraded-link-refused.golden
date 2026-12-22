@@ -1,0 +1,4 @@
+# degraded-link-refused: a gang that would have to cross the degraded uplink waits
+# fixture degraded_link; training [worker 3x1 tp1 pp1 dp3] of 3 GPU(s)
+pending:
+BANDWIDTH_EXCEEDED at leaf l1: link 5 needs 400000 Mbps and has 45000 Mbps of room

@@ -1,0 +1,4 @@
+# degraded-link-avoided: a gang that fits beside the degraded uplink does not cross it
+# fixture degraded_link; training [worker 2x1 tp1 pp1 dp2] of 2 GPU(s)
+l1/nvl1  n1[0 1]
+ranks 2, spares 0 | hops max 0, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 2/2 | planes 0

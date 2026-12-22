@@ -1,0 +1,5 @@
+# rail-aligned-pairs: data-parallel peers on different hosts share a rail
+# fixture two_node_two_rail; training [worker 2x2 tp2 pp1 dp2] of 4 GPU(s)
+pod/nvl0  n0[0 1]
+pod/nvl1  n1[2 3]
+ranks 4, spares 0 | hops max 1, 2 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 4/4 | planes 0,1

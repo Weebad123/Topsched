@@ -1,0 +1,6 @@
+# inference-spread: the replicas of a service are spread
+# fixture oversubscribed_two_zone; inference [server 3x2 tp2 pp1 dp1] of 6 GPU(s)
+z0/nvl0  n0[0 1 . .]
+z0/nvl1  n1[4 5 . .]
+z1/nvl2  n2[2 3 . .]
+ranks 6, spares 0 | hops max 3, 0 pair(s) not joined | leaf domains 2, oversubscribed crossings 2 | rails aligned 6/6 | planes 0

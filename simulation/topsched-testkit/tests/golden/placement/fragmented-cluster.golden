@@ -1,0 +1,5 @@
+# fragmented-cluster: groups of three on a cluster with one GPU taken out of three hosts
+# fixture oversubscribed_two_zone; training [worker 2x3 tp3 pp1 dp2] of 6 GPU(s)
+z0/nvl0  n0[. 0 1 2]
+z0/nvl1  n1[3 . 4 5]
+ranks 6, spares 0 | hops max 1, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 6/6 | planes 0

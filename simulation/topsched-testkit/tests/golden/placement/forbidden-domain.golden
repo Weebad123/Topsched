@@ -1,0 +1,5 @@
+# forbidden-domain: a gang stays out of a zone it must not use
+# fixture oversubscribed_two_zone; training [worker 2x4 tp4 pp1 dp2] of 8 GPU(s)
+z1/nvl2  n2[0 1 2 3]
+z1/nvl3  n3[4 5 6 7]
+ranks 8, spares 0 | hops max 1, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 8/8 | planes 0

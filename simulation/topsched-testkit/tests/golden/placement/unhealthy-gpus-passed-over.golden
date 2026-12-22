@@ -1,0 +1,4 @@
+# unhealthy-gpus-passed-over: a gang avoids a degraded GPU and a quarantined one
+# fixture dual_plane_small; training [worker 2x2 tp2 pp1 dp2] of 4 GPU(s)
+seg0/nvl1  n1[0 1 2 3]
+ranks 4, spares 0 | hops max 0, 0 pair(s) not joined | leaf domains 1, oversubscribed crossings 0 | rails aligned 4/4 | planes 0

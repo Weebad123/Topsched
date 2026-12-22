@@ -10,8 +10,11 @@
 //! | [`strategies`] | [proptest](mod@proptest) strategies for the core's types: valid by construction, and shrinking toward small values. |
 //! | [`gen`] | Generators that scale: clusters of a family and size, irregular fabrics, background occupancy, health noise, workload streams and adversarial sets, fault plans at measured rates. One root seed, a separate stream for each. |
 //! | [`fixtures`] | Small clusters built by hand, with their GPU counts, distances and largest gangs known in advance; and a builder that puts a cluster into a known state through deltas. |
-//! | `golden` | Golden files. To come. |
+//! | [`golden`] | Golden files: text and canonical JSON held to a file, with a line diff where they differ; a readable map of a placement; and a catalogue of placements pinned that way. |
 //! | [`invariants`] | What must always hold: invariants of a cluster's state, of the store and of a run's event log, each worked out from the raw facts; sets of them to check together; and checks that a function is deterministic. |
+//!
+//! | [`harness`] | [`PropertyRun`](harness::PropertyRun), which runs a property over many seeds and leaves a file and a command for each that fails; and delta debugging, which makes a failing list of events or workloads small. |
+//! | [`prelude`] | What most tests use, in one import. |
 //!
 //! # Randomness that can be repeated
 //!
@@ -50,9 +53,11 @@ pub mod strategies;
 
 pub mod fixtures;
 pub mod gen;
-#[allow(missing_docs)]
 pub mod golden;
+pub mod harness;
 pub mod invariants;
+
+pub mod prelude;
 
 pub use topsched_core;
 pub use topsched_model;
@@ -61,6 +66,11 @@ pub use topsched_simulator;
 pub use topsched_topology;
 
 pub use crate::seed::{ReproLine, Rng, Seed};
+
+/// The examples of the README, compiled and run with the doc tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
 
 /// Why the testkit could not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
