@@ -31,7 +31,7 @@ use topsched_engine::topsched_core::topology::TopologySpec;
 use topsched_engine::topsched_store::keys::Key;
 use topsched_engine::topsched_store::CasOutcome;
 use topsched_model::health::{ComponentRef, HealthRecord, HealthState, RiskScore};
-use topsched_model::ids::{GpuId, LinkId, NodeId, PlaneId, Revision};
+use topsched_model::ids::{GpuId, LinkId, NodeId, PlaneId, Revision, Timestamp};
 use topsched_model::tenancy::{PriorityClass, Project, Queue, Tenant};
 
 use super::Caller;
@@ -80,6 +80,20 @@ pub enum Fault {
 }
 
 impl Fault {
+    /// The health record injecting the fault at `now` writes: the
+    /// component, the state the fault puts it in, a risk of 1 000 for
+    /// a state that excludes it from placement and is not passing
+    /// (quarantined, in repair), 0 for healthy and 500 for the rest,
+    /// the reason, and `now`.
+    ///
+    /// [`AdminService::inject_fault`] writes exactly this; whoever
+    /// injects faults elsewhere, such as a simulator, writes the same.
+    #[must_use]
+    pub fn record(&self, now: Timestamp) -> HealthRecord {
+        let (component, state, reason) = self.record_parts();
+        HealthRecord::new(component, state, risk_of(state), vec![reason], now)
+    }
+
     /// The component the fault concerns, the state it puts it in and
     /// why.
     fn record_parts(&self) -> (ComponentRef, HealthState, String) {
@@ -374,14 +388,7 @@ impl AdminService {
         fault: Fault,
     ) -> Result<(Vec<HealthRecord>, Revision), ApiError> {
         caller.authorize(Operation::InjectFault, None)?;
-        let (component, state, reason) = fault.record_parts();
-        let record = HealthRecord::new(
-            component,
-            state,
-            risk_of(state),
-            vec![reason],
-            self.state.now(),
-        );
+        let record = fault.record(self.state.now());
         let revision = self.put_health(caller, &record)?;
         Ok((vec![record], revision))
     }

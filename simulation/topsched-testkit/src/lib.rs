@@ -8,8 +8,8 @@
 //! | --- | --- |
 //! | [`seed`] | Repeatable randomness: [`Seed`], which is printed with every failure and read back from the environment; [`Rng`], a generator with the draws tests need; and [`ReproLine`], the command that runs a failed test again. |
 //! | [`strategies`] | [proptest](mod@proptest) strategies for the core's types: valid by construction, and shrinking toward small values. |
-//! | `gen` | Generators that scale: topologies, workload streams, faults. To come. |
-//! | `fixtures` | Small clusters built by hand. To come. |
+//! | [`gen`] | Generators that scale: clusters of a family and size, irregular fabrics, background occupancy, health noise, workload streams and adversarial sets, fault plans at measured rates. One root seed, a separate stream for each. |
+//! | [`fixtures`] | Small clusters built by hand, with their GPU counts, distances and largest gangs known in advance; and a builder that puts a cluster into a known state through deltas. |
 //! | `golden` | Golden files. To come. |
 //! | `invariants` | Checks of what must always hold. To come. |
 //!
@@ -48,9 +48,7 @@ use topsched_topology::TopologyError;
 pub mod seed;
 pub mod strategies;
 
-#[allow(missing_docs)]
 pub mod fixtures;
-#[allow(missing_docs)]
 pub mod gen;
 #[allow(missing_docs)]
 pub mod golden;
@@ -90,6 +88,17 @@ pub enum TestkitError {
     /// was produced; says which and how.
     #[error("golden file: {0}")]
     Golden(String),
+}
+
+impl From<topsched_topology::LoadError> for TestkitError {
+    /// A topology that cannot be built is [`TestkitError::Topology`];
+    /// a specification that cannot be read, [`TestkitError::Unsatisfiable`].
+    fn from(error: topsched_topology::LoadError) -> Self {
+        match error {
+            topsched_topology::LoadError::Topology(error) => Self::Topology(error),
+            other => Self::Unsatisfiable(other.to_string()),
+        }
+    }
 }
 
 impl From<std::io::Error> for TestkitError {

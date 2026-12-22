@@ -245,7 +245,7 @@ fn a_hundred_thousand_workloads_pass_through_20_480_gpus_and_leave_nothing_behin
         runtime.advance(STEP_MS);
         let steps = runtime.steps();
 
-        if steps % HOUSEKEEP_EVERY == 0 || finished >= target {
+        if steps.is_multiple_of(HOUSEKEEP_EVERY) || finished >= target {
             // The records of workloads that have ended and that no
             // allocation, kept for the record, still names.
             let mirror = runtime.engine().mirror();
@@ -265,7 +265,7 @@ fn a_hundred_thousand_workloads_pass_through_20_480_gpus_and_leave_nothing_behin
             housekeep(&**runtime.store(), &ended, mirror.revision);
         }
 
-        if steps % check_every == 0 || finished >= target {
+        if steps.is_multiple_of(check_every) || finished >= target {
             let violations = assert_invariants(&**runtime.store(), None);
             assert!(
                 violations.is_empty(),

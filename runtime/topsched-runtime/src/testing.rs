@@ -454,8 +454,25 @@ impl WorkloadFactory {
     /// If the bundle has no queue.
     #[must_use]
     pub fn new(bundle: &BootstrapBundle, seed: u64) -> Self {
-        let targets = bundle.queues.clone();
-        let first = targets.first().expect("a bundle has queues");
+        Self::for_cluster(
+            bundle.queues.clone(),
+            bundle.cluster.gpu_model(),
+            bundle.cluster.gpus_per_node(),
+            seed,
+        )
+    }
+
+    /// A factory for the `queues` of a cluster of `model` GPUs, at most
+    /// `gpus_per_node` to a node, seeded with `seed`: for a cluster
+    /// that is none of the [presets](ClusterPreset).
+    ///
+    /// # Panics
+    ///
+    /// If there is no queue.
+    #[must_use]
+    pub fn for_cluster(queues: Vec<Queue>, model: GpuModel, gpus_per_node: u32, seed: u64) -> Self {
+        let targets = queues;
+        let first = targets.first().expect("a factory needs a queue");
         let normal: PriorityClassName = name("normal");
         let class = if first.allows(&normal) {
             normal
@@ -466,8 +483,8 @@ impl WorkloadFactory {
             seed,
             made: 0,
             rng: SplitMix64::for_stream(seed, "workload-factory"),
-            model: bundle.cluster.gpu_model(),
-            per_node: bundle.cluster.gpus_per_node(),
+            model,
+            per_node: gpus_per_node.max(1),
             targets,
             queue: 0,
             class,
@@ -535,6 +552,7 @@ impl WorkloadFactory {
         class: PriorityClassName,
         kind: WorkloadKind,
         role_set: RoleSet,
+        spares: SparePolicy,
         lifecycle: LifecyclePolicy,
     ) -> Result<Workload, ModelError> {
         let target = self.targets[queue].clone();
@@ -548,7 +566,7 @@ impl WorkloadFactory {
             vec![role_set],
             Constraints::for_gpu(GpuSelector::Model(self.model.clone())),
             Preferences::default(),
-            SparePolicy::NONE,
+            spares,
             lifecycle,
             self.now,
         )?;
@@ -580,7 +598,14 @@ impl WorkloadFactory {
         let workers = RoleSet::new("worker", gpus / tp, tp, Some(shape), None)?;
         let lifecycle =
             LifecyclePolicy::new(true, DurationMs::from_millis(1_000), None, None, runtime)?;
-        self.make(queue, class, WorkloadKind::Training, workers, lifecycle)
+        self.make(
+            queue,
+            class,
+            WorkloadKind::Training,
+            workers,
+            SparePolicy::NONE,
+            lifecycle,
+        )
     }
 
     fn inference_in(
@@ -594,7 +619,14 @@ impl WorkloadFactory {
         let servers = RoleSet::new("server", replicas, tp, Some(shape), None)?;
         let lifecycle =
             LifecyclePolicy::new(true, DurationMs::from_millis(1_000), None, None, None)?;
-        self.make(queue, class, WorkloadKind::Inference, servers, lifecycle)
+        self.make(
+            queue,
+            class,
+            WorkloadKind::Inference,
+            servers,
+            SparePolicy::NONE,
+            lifecycle,
+        )
     }
 
     /// A training gang of `gpus` GPUs: workers of `tp` GPUs each,
@@ -626,6 +658,32 @@ impl WorkloadFactory {
     /// Whatever [`Workload::new`] refuses: no replicas, no GPUs.
     pub fn inference(&mut self, replicas: u32, tp: u32) -> Result<Workload, ModelError> {
         self.inference_in(self.queue, self.class.clone(), replicas, tp)
+    }
+
+    /// A workload of `kind` made of the one role set `role_set`, with
+    /// the spare and lifecycle policies given, in the queue and class
+    /// last chosen, under the next ID: for a workload the factory's
+    /// own builders do not make, such as one whose traffic is given.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`Workload::new`] refuses: a shape that does not agree
+    /// with the role set as `kind` reads it.
+    pub fn custom(
+        &mut self,
+        kind: WorkloadKind,
+        role_set: RoleSet,
+        spares: SparePolicy,
+        lifecycle: LifecyclePolicy,
+    ) -> Result<Workload, ModelError> {
+        self.make(
+            self.queue,
+            self.class.clone(),
+            kind,
+            role_set,
+            spares,
+            lifecycle,
+        )
     }
 
     /// A workload drawn from `mix`: its kind, its size and its

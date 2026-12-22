@@ -261,6 +261,25 @@ impl Rng {
         self.below(BASIS_POINTS) < u64::from(bp)
     }
 
+    /// True with a chance of exactly `numerator / denominator`: never
+    /// for a numerator of zero, always for one at or above the
+    /// denominator. Draws nothing then, or for a denominator of zero,
+    /// which counts as never.
+    ///
+    /// For chances finer than a basis point, which
+    /// [`bernoulli_bp`](Self::bernoulli_bp) rounds: a fault that comes
+    /// 0.93 times in ten thousand minutes would come a tenth too often
+    /// as one basis point.
+    pub fn chance(&mut self, numerator: u64, denominator: u64) -> bool {
+        if numerator == 0 || denominator == 0 {
+            return false;
+        }
+        if numerator >= denominator {
+            return true;
+        }
+        self.below(denominator) < numerator
+    }
+
     /// One of `items`, every one equally likely; `None`, without
     /// drawing anything, if there are none.
     pub fn pick<'a, T>(&mut self, items: &'a [T]) -> Option<&'a T> {
@@ -557,6 +576,24 @@ mod tests {
         assert!((330..=470).contains(&rare), "{rare}");
         let quarter = count(2_500);
         assert!((4_800..=5_200).contains(&quarter), "{quarter}");
+    }
+
+    #[test]
+    fn a_chance_comes_up_as_often_as_its_ratio() {
+        let mut rng = Rng::new(Seed(12));
+        let before = rng.clone();
+        assert!(!rng.chance(0, 7));
+        assert!(!rng.chance(3, 0));
+        assert!(rng.chance(7, 7));
+        assert!(rng.chance(9, 7));
+        assert_eq!(rng, before, "nothing was drawn");
+        // One in 600: of 600 000 draws, 1 000; three standard
+        // deviations are 95.
+        let count = (0..600_000).filter(|_| rng.chance(1, 600)).count();
+        assert!((905..=1_095).contains(&count), "{count}");
+        // A chance far below a basis point.
+        let count = (0..2_000_000).filter(|_| rng.chance(93, 1_000_000)).count();
+        assert!((140..=232).contains(&count), "{count}");
     }
 
     #[test]

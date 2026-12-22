@@ -434,7 +434,7 @@ async fn a_runtime_killed_at_random_points_comes_back_whole() {
         if !with_agent {
             // Nobody carried anything on: what was on its way was
             // rolled back, all of it, by the timeouts alone.
-            for (id, _) in &in_flight {
+            for id in in_flight.keys() {
                 let state = later.allocations.get(*id).map(Allocation::state);
                 assert!(
                     matches!(state, Some(AllocationState::RolledBack) | None),
