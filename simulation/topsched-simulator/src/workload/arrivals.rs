@@ -148,6 +148,64 @@ pub enum ArrivalPattern {
 }
 
 impl ArrivalPattern {
+    /// The pattern at `load_bp` basis points of its rate: every gap
+    /// is `gap × 10 000 / load_bp`, rounded down and at least a
+    /// millisecond, so that at 20 000 workloads arrive twice as close
+    /// together. The gaps of a run are drawn as they were and scaled,
+    /// so the faster run has the same workloads in the same order,
+    /// sooner.
+    ///
+    /// What is scaled is the mean gap of a Poisson and of a diurnal
+    /// process, the base process's gap and the time between two bursts
+    /// of a bursty one, the gap of a fixed one, and the time the users
+    /// of a closed loop think. A diurnal period, a burst's size and
+    /// its spread, and the number of users are as they were. A
+    /// `load_bp` of 0 is taken as 1.
+    #[must_use]
+    pub fn scaled(self, load_bp: u32) -> Self {
+        let scale = |gap: u64| -> u64 {
+            if gap == 0 {
+                return 0;
+            }
+            let scaled = u128::from(gap) * u128::from(FULL_BP) / u128::from(load_bp.max(1));
+            u64::try_from(scaled).unwrap_or(u64::MAX).max(1)
+        };
+        match self {
+            Self::Poisson { mean_gap_ms } => Self::Poisson {
+                mean_gap_ms: scale(mean_gap_ms),
+            },
+            Self::Diurnal {
+                mean_gap_ms,
+                peak_to_trough_bp,
+                period_ms,
+                phase_ms,
+            } => Self::Diurnal {
+                mean_gap_ms: scale(mean_gap_ms),
+                peak_to_trough_bp,
+                period_ms,
+                phase_ms,
+            },
+            Self::Bursts {
+                base_mean_gap_ms,
+                burst_every_ms,
+                burst_size,
+                burst_spread_ms,
+            } => Self::Bursts {
+                base_mean_gap_ms: scale(base_mean_gap_ms),
+                burst_every_ms: scale(burst_every_ms),
+                burst_size,
+                burst_spread_ms,
+            },
+            Self::ClosedLoop { users, think_ms } => Self::ClosedLoop {
+                users,
+                think_ms: (scale(think_ms.0), scale(think_ms.1)),
+            },
+            Self::Fixed { gap_ms } => Self::Fixed {
+                gap_ms: scale(gap_ms),
+            },
+        }
+    }
+
     /// Whether the pattern needs to be told when workloads are over:
     /// whether it is a [`ClosedLoop`](Self::ClosedLoop).
     #[must_use]

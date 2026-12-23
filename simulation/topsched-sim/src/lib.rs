@@ -37,11 +37,10 @@
 //! | [`catalog`] | | The scenarios bundled with the workspace, and those of a directory of one's own, by name, with their tags and costs, loaded with overrides. |
 //! | [`suites`] | | Named sets of scenarios, each with its seeds, run together in parallel and summed up across the seeds: the smoke, regression, scale and adversarial suites, and suites written in TOML. |
 //! | [`baseline`] | | The regression gate: a suite's medians kept as a baseline, and a later run held to them, metric by metric, within tolerances. |
-//! | `sweep` | `studies` | One scenario run over a grid of its parameters. |
-//! | `capacity` | `studies` | How much cluster a load needs to meet its service levels. |
+//! | `sweep` | `studies` | One scenario run over a grid of its parameters — load, faults, cluster, background, policy, cycle interval — every cell with the same seeds, with the load each cell offers beside what was measured. |
+//! | `capacity` | `studies` | What-if capacity planning against a service level: the highest load, the smallest cluster and the most faults at which it is still met, each answer with the evidence of every point that was run. |
 //!
-//! The studies are still to come; each is declared, and empty. The
-//! rule for all of them is that they only *compose* the member crates: they
+//! The rule for all of them is that they only *compose* the member crates: they
 //! choose scenarios, run them with the simulator's runner and its
 //! comparison, and put the results side by side. Nothing in this crate
 //! simulates, schedules, generates or checks anything itself — what

@@ -659,6 +659,13 @@ pub struct Summary {
     /// Replica time inference services ran, over replica time they
     /// asked for, in basis points; 10 000 if there were none.
     pub inference_availability_bp: u32,
+    /// How long workloads waited, by priority class, in milliseconds,
+    /// with those that had not started when the summary was taken
+    /// counted as having waited until then: [`wait_ms`](Self::wait_ms)
+    /// leaves them out, and so looks the better the more of them
+    /// there are. For a workload that still waits this is the least
+    /// it will have waited.
+    pub censored_wait_ms: BTreeMap<String, Quantiles>,
     /// What all jobs did with the GPUs they held.
     pub accounting: JobAccounting,
     /// The time of every GPU, added up and checked.
@@ -1007,6 +1014,13 @@ impl Metrics {
                 .collect(),
             fairness_bp: jain_fairness_bp(&queues),
             inference_availability_bp: ratio_bp(replicas_ran, replicas_asked, FULL_BP as u32),
+            // Nobody still waits, as far as the metrics know: whoever
+            // knows the workloads that do adds them.
+            censored_wait_ms: self
+                .wait_ms
+                .iter()
+                .map(|(class, histogram)| (class.clone(), Quantiles::of(histogram)))
+                .collect(),
             accounting,
             conservation: self.conservation(),
             counters: self.counters.clone(),

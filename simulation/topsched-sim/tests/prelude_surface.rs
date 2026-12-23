@@ -83,6 +83,7 @@ surface! { named, unshadowed:
     ClusterSource,
     FaultSource,
     JobModelConfig,
+    PolicySource,
     Scenario,
     TenancySource,
     WorkloadSource,
@@ -113,10 +114,20 @@ surface! { named, unshadowed:
     SuiteResult,
 }
 
-// The items behind `studies`. None yet: the sweeps and the capacity
-// studies are still to come, and their names go here as they land.
+// The items behind `studies`, in the order the prelude lists them.
 #[cfg(feature = "studies")]
-surface! { named_studies, unshadowed_studies: }
+surface! { named_studies, unshadowed_studies:
+    // The capacity studies.
+    CapacityReport,
+    CapacityStudy,
+    Slo,
+    // The sweeps.
+    Axis,
+    Grid,
+    Sweep,
+    SweepReport,
+    XAxis,
+}
 
 // ---------------------------------------------------------------------
 // Reading the sources
@@ -413,7 +424,7 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
             "no {name} in the prelude"
         );
     }
-    assert_eq!(always.len(), 50);
+    assert_eq!(always.len(), 51);
 
     // Each comes from where it is defined: a member crate or the
     // runtime, never by way of another prelude.
@@ -455,8 +466,7 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
             "{name}"
         );
     }
-    // Those of the studies are still to come: not there while their
-    // modules are empty, and the prelude's documentation says so.
+    // Those of the studies are behind their feature, and nowhere else.
     for name in [
         "Sweep",
         "Grid",
@@ -465,19 +475,17 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
         "Slo",
         "CapacityReport",
     ] {
-        let there = always.iter().chain(&studies).any(|listed| listed == name);
-        let empty = ["sweep", "capacity"]
-            .iter()
-            .all(|module| code(&source(&format!("src/{module}.rs"))).trim().is_empty());
+        assert!(studies.iter().any(|listed| listed == name), "no {name}");
         assert!(
-            !(there && empty),
-            "{name} is listed, and no module defines it"
+            !always.iter().any(|listed| listed == name),
+            "{name} is not gated"
         );
         assert!(
             source("src/prelude.rs").contains(&format!("`{name}`")),
             "{name}"
         );
     }
+    assert_eq!(studies.len(), 8);
 }
 
 #[test]
@@ -716,8 +724,7 @@ fn the_facade_contains_no_logic() {
         }
     }
     // The modules are declared, the studies behind their feature; each
-    // begins with its documentation, and those still to come are
-    // empty but for it.
+    // begins with its documentation.
     let lib = code(&source("src/lib.rs"));
     for (module, studies) in [
         ("catalog", false),
@@ -736,9 +743,6 @@ fn the_facade_contains_no_logic() {
         assert_eq!(gated, studies, "{module}");
         let file = source(&format!("src/{module}.rs"));
         assert!(file.starts_with("//! "), "{module} has no doc comment");
-        if studies {
-            assert!(code(&file).trim().is_empty(), "{module} is still to come");
-        }
     }
     assert!(lib.contains("pub mod prelude;"));
 }

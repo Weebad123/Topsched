@@ -1108,6 +1108,68 @@ impl Scenario {
         found
     }
 
+    /// Scales the rate at which the scenario's workloads arrive to
+    /// `load_bp` basis points of what it is: 10 000 leaves it, 20 000
+    /// has them arrive twice as fast.
+    ///
+    /// * Synthetic workloads: the gaps of the arrival pattern are
+    ///   [scaled](ArrivalPattern::scaled), and so is the most that may
+    ///   arrive, `count`, if there is one — twice the rate is twice
+    ///   as many by the horizon, not the same number sooner.
+    /// * A trace: its clock runs that much faster, `time_scale_bp`.
+    /// * Explicit workloads: each arrives at `at_ms × 10 000 /
+    ///   load_bp`.
+    ///
+    /// Everything is drawn as it was: at a higher rate the same
+    /// workloads arrive in the same order, sooner, and more after
+    /// them. The scenario is not validated again: whatever runs it
+    /// does that.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Scenario`] at `load_bp` if it is 0, and at
+    /// `workloads.adversarial` for an adversarial set at any rate but
+    /// 10 000: a set made to arrive as it does has no rate to scale.
+    pub fn scale_load(&mut self, load_bp: u32) -> Result<()> {
+        if load_bp == 0 {
+            return Err(SimError::scenario("load_bp", "must be above zero"));
+        }
+        let full = u64::from(FULL_BP);
+        let scale = u64::from(load_bp);
+        match &mut self.workloads {
+            WorkloadSource::Synthetic {
+                arrivals, count, ..
+            } => {
+                *arrivals = arrivals.scaled(load_bp);
+                if let Some(count) = count {
+                    let scaled = u64::from(*count) * scale / full;
+                    *count = u32::try_from(scaled).unwrap_or(u32::MAX);
+                }
+            }
+            WorkloadSource::Trace { time_scale_bp, .. } => {
+                let scaled = (u64::from(*time_scale_bp) * scale / full).max(1);
+                *time_scale_bp = u32::try_from(scaled).unwrap_or(u32::MAX);
+            }
+            WorkloadSource::Explicit(listed) => {
+                for timed in listed {
+                    let at = u128::from(timed.at_ms) * u128::from(full) / u128::from(scale);
+                    timed.at_ms = u64::try_from(at).unwrap_or(u64::MAX);
+                }
+            }
+            WorkloadSource::Adversarial { .. } if load_bp == FULL_BP => {}
+            WorkloadSource::Adversarial { .. } => {
+                return Err(SimError::scenario(
+                    "workloads.adversarial",
+                    format!(
+                        "{load_bp} basis points of a rate, and an adversarial set has no rate \
+                         to scale"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The scenario with nothing left to look up: a cluster, a policy,
     /// a trace and a fault plan that were in files are written out in
     /// it — `inline`, and the trace as `explicit` workloads, those that

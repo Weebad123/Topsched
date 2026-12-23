@@ -309,6 +309,60 @@ impl std::fmt::Debug for Runner {
     }
 }
 
+/// Does `work` for every one of `items`, on `threads` threads — 0 is
+/// taken as 1, and no more are started than there are items — and
+/// returns what each came to, in the order of the items.
+///
+/// The items are handed out in their order, one at a time, to
+/// whichever thread is free; `work` is given each with its place.
+/// Which thread does which is left to chance, and what is returned is
+/// not: if `work` gives the same for the same item whenever it is
+/// asked, as a [`Runner`] does for a scenario, the result is the same
+/// on any number of threads. It is what a
+/// [`Comparison`](crate::compare::Comparison) runs its runs with.
+///
+/// ```
+/// use topsched_simulator::runner::in_order;
+///
+/// let squares = in_order(&[1_u64, 2, 3, 4, 5], 3, |place, n| (place, n * n));
+/// assert_eq!(squares, [(0, 1), (1, 4), (2, 9), (3, 16), (4, 25)]);
+/// ```
+///
+/// # Panics
+///
+/// If `work` panics, when the threads are joined.
+pub fn in_order<T, R>(items: &[T], threads: usize, work: impl Fn(usize, &T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, PoisonError};
+
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(items.len()));
+    let threads = threads.clamp(1, items.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let take = || {
+                    let place = next.fetch_add(1, Ordering::Relaxed);
+                    items.get(place).map(|item| (place, item))
+                };
+                while let Some((place, item)) = take() {
+                    let came_to = work(place, item);
+                    done.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((place, came_to));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
+    done.sort_unstable_by_key(|(place, _)| *place);
+    done.into_iter().map(|(_, came_to)| came_to).collect()
+}
+
 fn millis(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }

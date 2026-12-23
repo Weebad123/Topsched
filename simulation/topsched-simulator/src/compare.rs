@@ -98,8 +98,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use serde::Serialize;
@@ -111,7 +109,7 @@ use topsched_testkit::Seed;
 
 use crate::replay::hex64;
 use crate::report::{fixed, grouped};
-use crate::runner::{Runner, SimResult};
+use crate::runner::{in_order, Runner, SimResult};
 use crate::scenario::{fnv1a, PolicySource, Scenario};
 use crate::{Result, SimError};
 
@@ -365,6 +363,25 @@ pub fn metrics_of(result: &SimResult) -> BTreeMap<String, i64> {
     metrics
 }
 
+/// The metrics of one run for a study that holds it to a service
+/// level: those of [`metrics_of`], and for every priority class
+/// `wait_censored_p99_ms.<class>` — the 99th percentile of the waits
+/// with the workloads that had not started when the run ended counted
+/// as having waited until then
+/// ([`censored_wait_ms`](crate::metrics::Summary::censored_wait_ms)).
+/// A run that leaves workloads waiting does not look the better for
+/// it by this metric, as it does by `wait_p99_ms`.
+#[must_use]
+pub fn study_metrics_of(result: &SimResult) -> BTreeMap<String, i64> {
+    let mut metrics = metrics_of(result);
+    for (class, wait) in &result.summary.censored_wait_ms {
+        if wait.count > 0 {
+            metrics.insert(format!("wait_censored_p99_ms.{class}"), to_i64(wait.p99));
+        }
+    }
+    metrics
+}
+
 /// What a variant changes of the base scenario's policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Variant {
@@ -395,8 +412,10 @@ impl Variant {
         }
     }
 
-    /// `base` with this variant's policy.
-    fn of(&self, base: &Scenario) -> Scenario {
+    /// `base` with this variant's policy: another policy in place of
+    /// its own and its overrides, or overrides set over its own.
+    #[must_use]
+    pub fn of(&self, base: &Scenario) -> Scenario {
         let mut scenario = base.clone();
         match self {
             Self::Policy(source) => {
@@ -964,37 +983,13 @@ impl Comparison {
     pub fn run(&self) -> Result<ComparisonReport> {
         let begun = Instant::now();
         let jobs = self.jobs();
-        let next = AtomicUsize::new(0);
-        let done: Mutex<BTreeMap<(usize, usize), Result<RunRecord>>> = Mutex::new(BTreeMap::new());
         let threads = self.threads.min(jobs.len()).max(1);
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    while let Some(&(variant, seed)) =
-                        jobs.get(next.fetch_add(1, Ordering::Relaxed))
-                    {
-                        let record = self.run_one(variant, seed);
-                        done.lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert((variant, seed), record);
-                    }
-                });
-            }
+        let done = in_order(&jobs, threads, |_, &(variant, seed)| {
+            self.run_one(variant, seed)
         });
-        let done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
         let mut runs = BTreeMap::new();
-        for job in &jobs {
-            match done.get(job) {
-                Some(Ok(record)) => {
-                    runs.insert(*job, record.clone());
-                }
-                Some(Err(error)) => return Err(error.clone()),
-                None => {
-                    return Err(SimError::Runtime(format!(
-                        "run {job:?} of the comparison did not come back"
-                    )));
-                }
-            }
+        for (job, record) in jobs.iter().zip(done) {
+            runs.insert(*job, record?);
         }
         let mut report = ComparisonReport::of(
             &self.base.name,

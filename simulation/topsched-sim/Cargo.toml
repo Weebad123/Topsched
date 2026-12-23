@@ -27,3 +27,13 @@ default = ["studies"]
 # `studies`: parameter sweeps and capacity studies, which run a
 # scenario many times over.
 studies = []
+
+# The studies' benchmark: a sweep at the size it is used at.
+[[bench]]
+name = "studies"
+harness = false
+required-features = ["studies"]
+
+[[test]]
+name = "studies"
+required-features = ["studies"]

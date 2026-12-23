@@ -66,8 +66,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -76,7 +74,7 @@ use serde_json::{json, Value};
 use topsched_runtime::embedded::Event;
 use topsched_simulator::compare::{metric_kind, metrics_of};
 use topsched_simulator::replay::digest;
-use topsched_simulator::runner::{Observer, PerfStats, Runner, SimResult};
+use topsched_simulator::runner::{in_order, Observer, PerfStats, Runner, SimResult};
 use topsched_simulator::scenario::{fnv1a, Scenario};
 use topsched_simulator::{Result, SimError};
 use topsched_testkit::invariants::{canonical_json, Violation};
@@ -698,49 +696,9 @@ pub fn run_suite(
         scenarios.push(scenario);
     }
 
-    let next = AtomicUsize::new(0);
-    let done: Mutex<BTreeMap<usize, Result<SimResult>>> = Mutex::new(BTreeMap::new());
+    let ran = run_scenarios(&scenarios, threads, observer_factory, true, |result| result)?;
     let threads = threads.clamp(1, jobs.len().max(1));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                let take = || {
-                    let place = next.fetch_add(1, Ordering::Relaxed);
-                    scenarios.get(place).map(|scenario| (place, scenario))
-                };
-                while let Some((place, scenario)) = take() {
-                    let run = || -> Result<SimResult> {
-                        let mut runner = Runner::new(scenario.clone())?;
-                        if let Some(factory) = observer_factory {
-                            runner = runner.observer(factory(&scenario.name, scenario.seed));
-                        }
-                        runner.run()
-                    };
-                    let result = run();
-                    done.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(place, result);
-                }
-            });
-        }
-    });
-    let mut done = done.into_inner().unwrap_or_else(PoisonError::into_inner);
-
-    let mut results = BTreeMap::new();
-    for (place, job) in jobs.iter().enumerate() {
-        match done.remove(&place) {
-            Some(Ok(result)) => {
-                results.insert(*job, result);
-            }
-            Some(Err(error)) => return Err(error),
-            None => {
-                return Err(SimError::Runtime(format!(
-                    "run {job:?} of suite {} did not come back",
-                    suite.name
-                )));
-            }
-        }
-    }
+    let results: BTreeMap<(usize, usize), SimResult> = jobs.iter().copied().zip(ran).collect();
 
     let mut entries = Vec::with_capacity(suite.entries.len());
     let mut perf_runs = BTreeMap::new();
@@ -782,6 +740,48 @@ pub fn run_suite(
             runs: perf_runs,
         },
     })
+}
+
+/// Runs every one of `scenarios` to its end, on `threads` threads — 0
+/// is taken as 1 — each with an observer from `observer_factory` if
+/// there is one, and returns what `keep` makes of each result, in the
+/// order of the scenarios. It is what [`run_suite`] runs its runs
+/// with, and what the studies run theirs with.
+///
+/// The scenarios are handed out in their order by the simulator's
+/// [`in_order`]; each run is the deterministic run of its scenario, so
+/// what comes back is the same on any number of threads. `keep` is
+/// called on the thread that ran the run: a caller that needs a few
+/// numbers of each run keeps those, and the run's event log is given
+/// up as soon as it is over. With `replayable` unset the runs keep no
+/// checkpoints: no replay file can be made of them, and they are
+/// spared the digests of their logs.
+///
+/// A violation of an invariant is no error: it is in the result.
+///
+/// # Errors
+///
+/// The error of the first run, in the order of the scenarios, that
+/// failed: as [`Runner::run`].
+pub fn run_scenarios<R: Send>(
+    scenarios: &[Scenario],
+    threads: usize,
+    observer_factory: Option<&ObserverFactory>,
+    replayable: bool,
+    keep: impl Fn(SimResult) -> R + Sync,
+) -> Result<Vec<R>> {
+    in_order(scenarios, threads, |_, scenario| -> Result<R> {
+        let mut runner = Runner::new(scenario.clone())?;
+        if !replayable {
+            runner = runner.checkpoint_every(0);
+        }
+        if let Some(factory) = observer_factory {
+            runner = runner.observer(factory(&scenario.name, scenario.seed));
+        }
+        runner.run().map(&keep)
+    })
+    .into_iter()
+    .collect()
 }
 
 /// The workloads a run handed in, from its log: for whoever wants to

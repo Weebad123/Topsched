@@ -44,8 +44,11 @@
 //!   [`run_suite`] and its [`SuiteResult`];
 //! * to **gate** a change: the [`Baseline`], the [`Gate`] with its
 //!   [`MetricSpec`]s and their [`Tolerance`]s, and the [`GateReport`];
-//! * to **study**: the names of the sweeps and the capacity studies,
-//!   as they land — see [below](self#still-to-come).
+//! * to **study**, with the feature `studies`: a `Grid` of `Axis`
+//!   values to `Sweep` a scenario over, its `SweepReport` and the
+//!   `XAxis` of its curves; and a `CapacityStudy` of a scenario
+//!   against an `Slo`, with its `CapacityReport`. (They are not
+//!   links: without the feature there is nothing to link to.)
 //!
 //! What is left out is one path away, in [`testkit`](crate::testkit),
 //! [`simulator`](crate::simulator) and [`runtime`](crate::runtime):
@@ -76,14 +79,14 @@
 //! | --- | --- | --- |
 //! | (none) | | |
 //!
-//! # Still to come
+//! # This crate's own names
 //!
-//! This crate's own names are added as their modules land. Those of
-//! the catalog, the suites and the gate — `Catalog`, `Suite`,
+//! Those of the catalog, the suites and the gate — `Catalog`, `Suite`,
 //! `SuiteResult`, `Baseline`, `Gate`, `GateReport` and the rest — are
-//! here; those of the studies, with the feature `studies` — `Sweep`,
-//! `Grid`, `SweepReport`, `CapacityStudy`, `Slo` and `CapacityReport`
-//! — are to come.
+//! here with any features. Those of the studies — `Sweep`, `Grid`,
+//! `SweepReport`, `CapacityStudy`, `Slo`, `CapacityReport` and what
+//! they are built with — are here with the feature `studies`, as their
+//! modules are.
 
 // The runtime layer and the scheduling core: IDs, times, workloads,
 // queues, decisions, policies, the store and the engine. The one glob:
@@ -110,8 +113,8 @@ pub use topsched_runtime::testing::{ClusterPreset, TenancyPreset};
 
 // The simulator: a scenario and what it is made of.
 pub use topsched_simulator::scenario::{
-    ArrivalPattern, ClusterSource, FaultSource, JobModelConfig, Scenario, TenancySource,
-    WorkloadSource,
+    ArrivalPattern, ClusterSource, FaultSource, JobModelConfig, PolicySource, Scenario,
+    TenancySource, WorkloadSource,
 };
 
 // The simulator: running, reporting, replaying and comparing.
@@ -127,5 +130,8 @@ pub use crate::baseline::{Baseline, Gate, GateReport, MetricSpec, Tolerance};
 pub use crate::catalog::{Catalog, CatalogEntry, Overrides, Tag};
 pub use crate::suites::{run_suite, Suite, SuiteEntry, SuiteResult};
 
-// Behind `studies`, as their modules land: the sweeps and the capacity
-// studies.
+// Behind `studies`: the capacity studies and the sweeps.
+#[cfg(feature = "studies")]
+pub use crate::capacity::{CapacityReport, CapacityStudy, Slo};
+#[cfg(feature = "studies")]
+pub use crate::sweep::{Axis, Grid, Sweep, SweepReport, XAxis};

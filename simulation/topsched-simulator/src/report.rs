@@ -274,6 +274,12 @@ impl<'a> SimReport<'a> {
             rows.push((format!("Wait p50, class {class}"), seconds(wait.p50)));
             rows.push((format!("Wait p99, class {class}"), seconds(wait.p99)));
         }
+        for (class, wait) in &summary.censored_wait_ms {
+            rows.push((
+                format!("Wait p99 with those still waiting, class {class}"),
+                seconds(wait.p99),
+            ));
+        }
         let (frag_8, frag_72) = self.fragmentation_bp();
         rows.extend([
             ("JCT p50".into(), seconds(summary.completion_ms.p50)),

@@ -75,7 +75,7 @@ use topsched_core::cycle::{DecisionKind, DecisionRecord, Notice, PolicyConfig, S
 use topsched_core::model::allocation::{Allocation, AllocationState};
 use topsched_core::model::constraints::{Constraints, GpuSelector, Preferences, SparePolicy};
 use topsched_core::model::gpu::GpuModel;
-use topsched_core::model::ids::{AllocationId, DurationMs, GpuId, Revision, WorkloadId};
+use topsched_core::model::ids::{AllocationId, DurationMs, GpuId, Revision, Timestamp, WorkloadId};
 use topsched_core::model::shape::ParallelismShape;
 use topsched_core::model::tenancy::{PriorityClass, Project, Queue, Tenant};
 use topsched_core::model::topology::TopologyLevel;
@@ -100,7 +100,9 @@ use topsched_testkit::Rng;
 use crate::agents::{Delivery, SimAgents};
 use crate::events::{EventId, EventQueue, SimEvent, VirtualClock};
 use crate::faults::{injector, ActiveFaults};
-use crate::metrics::{ClusterReading, Hold, JobUsage, Metrics, Summary, WorkloadOutcome};
+use crate::metrics::{
+    ClusterReading, Hold, JobUsage, Metrics, Quantiles, Summary, WorkloadOutcome,
+};
 use crate::scenario::{
     read_document, AdversarialSet, ClusterSource, EngineSim, FaultSource, PolicySource, Scenario,
     TenancySource, TimedWorkload, WorkloadSource,
@@ -472,6 +474,184 @@ pub(crate) fn resolve(scenario: &Scenario) -> Result<Scenario> {
     Ok(resolved)
 }
 
+/// Where the workloads of `scenario` come from: its generator, or
+/// the list its trace, its explicit workloads or its adversarial set
+/// come to, in the order of time.
+#[allow(clippy::too_many_arguments)]
+fn arrivals_of(
+    scenario: &Scenario,
+    gen: &GenConfig,
+    topology: &Arc<Topology>,
+    tenancy: &Tenancy,
+    model: &GpuModel,
+    gpus: u32,
+    origin: Timestamp,
+    trace: &mut Rng,
+) -> Result<Arrivals> {
+    let ctx = || -> Result<WorkloadCtx> {
+        Ok(WorkloadCtx::from_parts(
+            gen,
+            topology,
+            tenancy.tenants.clone(),
+            tenancy.queues.clone(),
+            tenancy.classes.clone(),
+        )?)
+    };
+    Ok(match &scenario.workloads {
+        WorkloadSource::Synthetic {
+            dist,
+            arrivals,
+            count,
+        } => {
+            let generator =
+                ArrivalGenerator::new(*arrivals, dist.clone(), ctx()?, scenario.seed, origin)
+                    .map_err(|error| error.at("workloads.synthetic"))?;
+            Arrivals::Generated(Box::new(generator.with_count(*count)))
+        }
+        WorkloadSource::Trace { .. } => Arrivals::Listed(
+            imported(scenario, topology, tenancy, model, gpus, origin, trace)?.into(),
+        ),
+        WorkloadSource::Explicit(listed) => {
+            let mut listed = listed.clone();
+            listed.sort_by_key(|timed| timed.at_ms);
+            Arrivals::Listed(listed.into())
+        }
+        WorkloadSource::Adversarial { set, at_ms } => {
+            let mut ctx = ctx()?;
+            let begins = Timestamp::from_millis(origin.as_millis().saturating_add(*at_ms));
+            ctx.at(begins);
+            let made = match set {
+                AdversarialSet::FragmentationTrap => fragmentation_trap(&mut ctx, topology)?,
+                AdversarialSet::StarvationTrap { small } => {
+                    starvation_trap(&mut ctx, topology, *small)?
+                }
+                AdversarialSet::QuotaStorm => quota_storm(&mut ctx)?,
+            };
+            // Each arrives when it says it was handed in. The gang
+            // of a fragmentation trap, the last of its set, comes
+            // once the small jobs have had two cycles to be placed
+            // in: the trap is to fragment first and ask then.
+            let last = made.len().saturating_sub(1);
+            let trap = matches!(set, AdversarialSet::FragmentationTrap);
+            let mut listed: Vec<TimedWorkload> = made
+                .into_iter()
+                .enumerate()
+                .map(|(index, workload)| {
+                    let said = workload.submitted_at().as_millis();
+                    let mut at_ms = said.saturating_sub(origin.as_millis());
+                    if trap && index == last {
+                        at_ms += 2 * scenario.engine.cycle_interval_ms;
+                    }
+                    TimedWorkload { at_ms, workload }
+                })
+                .collect();
+            listed.sort_by_key(|timed| timed.at_ms);
+            Arrivals::Listed(listed.into())
+        }
+    })
+}
+
+/// What the workloads of a scenario ask for, worked out before
+/// anything runs: see [`offered_load`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct OfferedLoad {
+    /// The workloads that arrive by the horizon.
+    pub arrivals: u64,
+    /// The GPU time they ask for within the horizon, in
+    /// GPU-milliseconds: for each, its GPUs for as long as it expects
+    /// to run, or until the horizon if that comes first.
+    pub requested_gpu_ms: u64,
+    /// The GPUs of the cluster, all of them healthy as the run begins.
+    pub gpus: u32,
+    /// The horizon.
+    pub horizon_ms: u64,
+}
+
+impl OfferedLoad {
+    /// The offered load in basis points: the GPU time asked for over
+    /// the GPU time there is, the cluster's healthy GPUs for the whole
+    /// horizon. Above 10 000 where more is asked for than there is.
+    #[must_use]
+    pub fn offered_bp(&self) -> u32 {
+        let there_is = u128::from(self.gpus) * u128::from(self.horizon_ms);
+        if there_is == 0 {
+            return 0;
+        }
+        let bp = u128::from(self.requested_gpu_ms) * 10_000 / there_is;
+        u32::try_from(bp).unwrap_or(u32::MAX)
+    }
+}
+
+/// The load `scenario` offers its cluster, from the sequence of its
+/// arrivals as a run of it generates them — the same workloads at the
+/// same times — without running anything.
+///
+/// Each workload that arrives by the horizon asks for its GPUs from
+/// its arrival for as long as its job would run at ideal speed, as the
+/// scenario's job model has it, or until the horizon. Waiting,
+/// start-up, checkpoints and restarts are not in it: it is what is
+/// asked for, not what is used. Background jobs are not arrivals and
+/// are not counted. Of a closed loop only the first workload of every
+/// user is known before the run; the rest arrive as the others end.
+///
+/// # Errors
+///
+/// As [`World::build`], for what of the scenario it reads: the
+/// cluster, the tenancy, the policy and the workloads.
+pub fn offered_load(scenario: &Scenario) -> Result<OfferedLoad> {
+    scenario.validate()?;
+    let site = Site::of(scenario)?;
+    let gen = GenConfig::new(scenario.seed);
+    let origin = VirtualClock::default().origin();
+    let mut arrivals = arrivals_of(
+        scenario,
+        &gen,
+        &site.topology,
+        &site.tenancy,
+        &site.model,
+        site.gpus,
+        origin,
+        &mut gen.rng("trace"),
+    )?;
+    let horizon = scenario.horizon_ms;
+    let mut offered = OfferedLoad {
+        arrivals: 0,
+        requested_gpu_ms: 0,
+        gpus: site.gpus,
+        horizon_ms: horizon,
+    };
+    let mut now = 0;
+    loop {
+        let next = match &mut arrivals {
+            Arrivals::Generated(generator) => {
+                let next = generator.next(now);
+                if let Some(error) = generator.error() {
+                    return Err(error.clone());
+                }
+                next
+            }
+            Arrivals::Listed(listed) => listed
+                .pop_front()
+                .map(|timed| (timed.at_ms.max(now), timed.workload)),
+        };
+        let Some((at, workload)) = next else {
+            break;
+        };
+        if at > horizon {
+            break;
+        }
+        now = at;
+        let runs = JobState::new(&workload, &scenario.jobs)
+            .target_ms()
+            .min(horizon - at);
+        offered.arrivals += 1;
+        offered.requested_gpu_ms = offered
+            .requested_gpu_ms
+            .saturating_add(u64::from(workload.total_gpus()).saturating_mul(runs));
+    }
+    Ok(offered)
+}
+
 impl World {
     // -- Building ------------------------------------------------------
 
@@ -524,82 +704,22 @@ impl World {
         .map_err(runtime_error)?;
 
         // Where the workloads come from.
-        let ctx = || -> Result<WorkloadCtx> {
-            Ok(WorkloadCtx::from_parts(
-                &gen,
-                &topology,
-                tenancy.tenants.clone(),
-                tenancy.queues.clone(),
-                tenancy.classes.clone(),
-            )?)
-        };
         let mut rngs = Rngs {
             background: gen.rng("background"),
             faults: gen.faults_rng(),
             trace: gen.rng("trace"),
         };
         let origin = clock.origin();
-        let arrivals = match &scenario.workloads {
-            WorkloadSource::Synthetic {
-                dist,
-                arrivals,
-                count,
-            } => {
-                let generator =
-                    ArrivalGenerator::new(*arrivals, dist.clone(), ctx()?, seed, origin)
-                        .map_err(|error| error.at("workloads.synthetic"))?;
-                Arrivals::Generated(Box::new(generator.with_count(*count)))
-            }
-            WorkloadSource::Trace { .. } => Arrivals::Listed(
-                imported(
-                    &scenario,
-                    &topology,
-                    &tenancy,
-                    &model,
-                    gpus,
-                    origin,
-                    &mut rngs.trace,
-                )?
-                .into(),
-            ),
-            WorkloadSource::Explicit(listed) => {
-                let mut listed = listed.clone();
-                listed.sort_by_key(|timed| timed.at_ms);
-                Arrivals::Listed(listed.into())
-            }
-            WorkloadSource::Adversarial { set, at_ms } => {
-                let mut ctx = ctx()?;
-                let begins = clock.at(*at_ms);
-                ctx.at(begins);
-                let made = match set {
-                    AdversarialSet::FragmentationTrap => fragmentation_trap(&mut ctx, &topology)?,
-                    AdversarialSet::StarvationTrap { small } => {
-                        starvation_trap(&mut ctx, &topology, *small)?
-                    }
-                    AdversarialSet::QuotaStorm => quota_storm(&mut ctx)?,
-                };
-                // Each arrives when it says it was handed in. The gang
-                // of a fragmentation trap, the last of its set, comes
-                // once the small jobs have had two cycles to be placed
-                // in: the trap is to fragment first and ask then.
-                let last = made.len().saturating_sub(1);
-                let trap = matches!(set, AdversarialSet::FragmentationTrap);
-                let mut listed: Vec<TimedWorkload> = made
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, workload)| {
-                        let said = workload.submitted_at().as_millis();
-                        let mut at_ms = said.saturating_sub(origin.as_millis());
-                        if trap && index == last {
-                            at_ms += 2 * scenario.engine.cycle_interval_ms;
-                        }
-                        TimedWorkload { at_ms, workload }
-                    })
-                    .collect();
-                listed.sort_by_key(|timed| timed.at_ms);
-                Arrivals::Listed(listed.into())
-            }
-        };
+        let arrivals = arrivals_of(
+            &scenario,
+            &gen,
+            &topology,
+            &tenancy,
+            &model,
+            gpus,
+            origin,
+            &mut rngs.trace,
+        )?;
 
         // The faults.
         let (plan, repair_after_ms) = match &scenario.faults {
@@ -993,7 +1113,25 @@ impl World {
             .collect();
         let mut metrics = self.metrics.clone();
         metrics.advance(now);
-        metrics.summary(&usage, &weights)
+        let mut summary = metrics.summary(&usage, &weights);
+        // The waits, with the workloads that have not started yet
+        // counted as having waited until now.
+        let mut waits = metrics.wait_ms;
+        for meta in self.meta.values() {
+            let waits_still =
+                !meta.background && meta.first_running_ms.is_none() && meta.finished_ms.is_none();
+            if waits_still {
+                waits
+                    .entry(meta.spec.priority_class().to_string())
+                    .or_default()
+                    .record(now.saturating_sub(meta.submitted_ms));
+            }
+        }
+        summary.censored_wait_ms = waits
+            .iter()
+            .map(|(class, histogram)| (class.clone(), Quantiles::of(histogram)))
+            .collect();
+        summary
     }
 
     // -- Scheduling ----------------------------------------------------
