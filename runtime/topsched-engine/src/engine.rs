@@ -84,8 +84,8 @@ use topsched_core::cycle::rng::derive_seed;
 use topsched_core::cycle::{ExplainIndex, PolicySet};
 use topsched_core::model::gpu::GpuModel;
 use topsched_core::prelude::{
-    AllocationState, DecisionRecord, DurationMs, Epoch, Notice, PolicyRegistry, PriorityRegistry, QueueRegistry,
-    Revision, Scheduler, Signal, Timestamp, Topology, Workload, WorkloadId,
+    AllocationState, DecisionRecord, DurationMs, Epoch, Notice, PolicyRegistry, PriorityRegistry,
+    QueueRegistry, Revision, Scheduler, Signal, Timestamp, Topology, Workload, WorkloadId,
 };
 use topsched_store::keys::ROOT;
 use topsched_store::{KvStore, MemoryStore, StoreLimits};

@@ -465,7 +465,7 @@ impl Runner {
             self.step_us.record(took);
         }
         self.tell(at, &event);
-        if self.checkpoint_every > 0 && self.events % self.checkpoint_every == 0 {
+        if self.checkpoint_every > 0 && self.events.is_multiple_of(self.checkpoint_every) {
             self.checkpoint(at);
         }
         self.check(at);
@@ -555,7 +555,7 @@ impl Runner {
     /// Checks the invariants whose turn has come.
     fn check(&mut self, at: u64) {
         let config = self.world.scenario.invariants;
-        let due = |every: u64| every > 0 && self.events % every == 0;
+        let due = |every: u64| every > 0 && self.events.is_multiple_of(every);
         let (state, store) = (
             due(config.state_every_events),
             due(config.store_every_events),

@@ -28,7 +28,7 @@
 //! | --- | --- |
 //! | [`scenario`](crate::scenario) | [`Scenario`] |
 //! | [`runner`](crate::runner) | [`Runner`], [`SimResult`], [`Observer`], [`PerfStats`], [`StopReason`] |
-//! | [`report`](crate::report) | [`SimReport`] |
+//! | [`report`](mod@crate::report) | [`SimReport`] |
 //! | [`replay`](crate::replay) | [`Replayer`], [`ReplayFile`], [`Checkpoint`] |
 //! | [`compare`](crate::compare) | [`Comparison`], [`ComparisonReport`], [`Variant`] |
 //! | The crate | [`SimError`], [`Result`](crate::Result) as `SimResultOf`, [`Seed`] |

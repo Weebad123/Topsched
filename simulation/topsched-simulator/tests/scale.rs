@@ -78,7 +78,11 @@ fn large_20k_runs_its_day_in_under_ten_minutes_and_breaks_no_invariant() {
          {} checkpoints; engine wake-up p50 {} us, p99 {} us",
         horizon / HOUR_MS,
         took.as_secs_f64(),
-        if OPTIMISED { "an optimised" } else { "an unoptimised" },
+        if OPTIMISED {
+            "an optimised"
+        } else {
+            "an unoptimised"
+        },
         result.event_count,
         result.steps,
         counters.cycles,
@@ -96,7 +100,15 @@ fn large_20k_runs_its_day_in_under_ten_minutes_and_breaks_no_invariant() {
     // No invariant was broken: of the state, of the store, or of
     // liveness over the whole log.
     assert_eq!(result.violations, Vec::new());
-    assert!(counters.invariant_checks >= 2, "{}", counters.invariant_checks);
+    // The log is checked at the end; the state and the store as often
+    // as the scenario says, which the short run of an unoptimised
+    // build does not reach.
+    let least = if OPTIMISED { 10 } else { 1 };
+    assert!(
+        counters.invariant_checks >= least,
+        "{}",
+        counters.invariant_checks
+    );
     // It ran to its horizon, and every GPU's time is accounted for.
     assert_eq!((result.stop, result.end_ms), (StopReason::Horizon, horizon));
     assert!(summary.conservation.holds(), "{:?}", summary.conservation);
@@ -171,7 +183,11 @@ fn four_policies_by_twenty_seeds_are_compared_in_under_fifteen_minutes() {
         report.runs.len(),
         horizon / HOUR_MS,
         took.as_secs_f64(),
-        if OPTIMISED { "an optimised" } else { "an unoptimised" },
+        if OPTIMISED {
+            "an optimised"
+        } else {
+            "an unoptimised"
+        },
         report.violations(),
     );
     for name in ["utilisation_bp", "jct_p50_ms", "wait_p99_ms.normal"] {

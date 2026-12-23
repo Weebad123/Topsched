@@ -106,7 +106,13 @@ fn check_statistics(report: &ComparisonReport) {
             present.sort_unstable();
             assert_eq!(delta.pairs as usize, present.len());
             // Wins by the direction of the metric.
-            let better = |d: i64| if metric.higher_is_better { d > 0 } else { d < 0 };
+            let better = |d: i64| {
+                if metric.higher_is_better {
+                    d > 0
+                } else {
+                    d < 0
+                }
+            };
             let wins = present.iter().filter(|d| better(**d)).count() as u32;
             let ties = present.iter().filter(|d| **d == 0).count() as u32;
             let losses = present.len() as u32 - wins - ties;
@@ -124,8 +130,7 @@ fn check_statistics(report: &ComparisonReport) {
                 let n = present.len();
                 let sum: i128 = present.iter().map(|d| i128::from(*d)).sum();
                 assert_eq!(delta.mean_milli, Some((sum * 1_000 / n as i128) as i64));
-                let median =
-                    (i128::from(present[(n - 1) / 2]) + i128::from(present[n / 2])) * 500;
+                let median = (i128::from(present[(n - 1) / 2]) + i128::from(present[n / 2])) * 500;
                 assert_eq!(delta.median_milli, Some(median as i64));
             }
             // The sign test, on what is not a tie.
@@ -133,7 +138,9 @@ fn check_statistics(report: &ComparisonReport) {
             let critical = SIGN_TEST_CRITICAL[(wins + losses) as usize];
             assert_eq!(delta.critical, u32::try_from(critical).ok());
             match delta.verdict {
-                Verdict::Better => assert!(wins > losses && i64::from(losses) <= i64::from(critical)),
+                Verdict::Better => {
+                    assert!(wins > losses && i64::from(losses) <= i64::from(critical))
+                }
                 Verdict::Worse => assert!(losses >= wins && i64::from(wins) <= i64::from(critical)),
                 Verdict::Undecided => assert!(i64::from(wins.min(losses)) > i64::from(critical)),
                 Verdict::Untested => panic!("fewer than 200 seeds are tested"),
@@ -146,15 +153,10 @@ fn check_statistics(report: &ComparisonReport) {
 fn every_variant_meets_the_same_days_and_the_report_is_what_the_runs_say() {
     let comparison = Comparison::new(base(), variants(), seeds(6)).unwrap();
     assert_eq!(comparison.jobs().len(), 18);
-    assert_eq!(comparison.jobs()[..7], [
-        (0, 0),
-        (0, 1),
-        (0, 2),
-        (0, 3),
-        (0, 4),
-        (0, 5),
-        (1, 0)
-    ]);
+    assert_eq!(
+        comparison.jobs()[..7],
+        [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (1, 0)]
+    );
     let report = comparison.clone().threads(4).run().unwrap();
     assert_eq!(report.scenario, "contended");
     assert_eq!(report.variants, ["default", "no-backfill", "no-plans"]);
@@ -166,7 +168,11 @@ fn every_variant_meets_the_same_days_and_the_report_is_what_the_runs_say() {
     // the same background jobs, the same workloads at the same times.
     assert_eq!(report.common_inputs(), [true; 6]);
     let inputs: BTreeSet<u64> = report.runs.values().map(|run| run.inputs).collect();
-    assert_eq!(inputs.len(), 6, "one day a seed, and no two seeds the same day");
+    assert_eq!(
+        inputs.len(),
+        6,
+        "one day a seed, and no two seeds the same day"
+    );
     // The policies are what differs: one fingerprint a variant.
     for variant in 0..3 {
         let policies: BTreeSet<u64> = (0..6)
@@ -199,7 +205,12 @@ fn every_variant_meets_the_same_days_and_the_report_is_what_the_runs_say() {
                     spec_hash,
                     gpus,
                     ..
-                } => Some((entry.at.as_millis(), workload.to_string(), *spec_hash, *gpus)),
+                } => Some((
+                    entry.at.as_millis(),
+                    workload.to_string(),
+                    *spec_hash,
+                    *gpus,
+                )),
                 _ => None,
             })
             .collect();
@@ -291,7 +302,16 @@ fn every_variant_meets_the_same_days_and_the_report_is_what_the_runs_say() {
     let delta = &utilisation["against_baseline"][1];
     assert_eq!(delta["variant"], "no-plans");
     assert_eq!(delta["differences"].as_array().unwrap().len(), 6);
-    for field in ["mean_milli", "median_milli", "wins", "losses", "ties", "verdict", "critical", "pairs"] {
+    for field in [
+        "mean_milli",
+        "median_milli",
+        "wins",
+        "losses",
+        "ties",
+        "verdict",
+        "critical",
+        "pairs",
+    ] {
         assert!(delta.get(field).is_some(), "no {field}");
     }
 
@@ -303,7 +323,11 @@ fn every_variant_meets_the_same_days_and_the_report_is_what_the_runs_say() {
         let heading = format!(
             "## `{}` ({} is better)",
             metric.metric,
-            if metric.higher_is_better { "higher" } else { "lower" }
+            if metric.higher_is_better {
+                "higher"
+            } else {
+                "lower"
+            }
         );
         assert!(markdown.contains(&heading), "no {heading:?}");
     }

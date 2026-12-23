@@ -834,7 +834,10 @@ impl World {
     /// The reports of the engine's steps since they were last taken,
     /// if they are [kept](Self::keep_step_reports).
     pub fn take_step_reports(&mut self) -> Vec<StepReport> {
-        self.reports.as_mut().map(std::mem::take).unwrap_or_default()
+        self.reports
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// Whether every workload has arrived and is over: none is still

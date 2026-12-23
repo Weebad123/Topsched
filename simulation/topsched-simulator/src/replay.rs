@@ -293,10 +293,7 @@ impl ReplayFile {
         serde_path_to_error::deserialize(&mut from).map_err(|error| {
             let path = error.path().to_string();
             let path = if path == "." { String::new() } else { path };
-            SimError::scenario(
-                path,
-                format!("not a replay file: {}", error.inner()),
-            )
+            SimError::scenario(path, format!("not a replay file: {}", error.inner()))
         })
     }
 
@@ -403,10 +400,7 @@ impl ReplayFile {
             ));
         }
         if self.checkpoint_every == 0 {
-            return Err(SimError::scenario(
-                "checkpoint_every",
-                "must be above zero",
-            ));
+            return Err(SimError::scenario("checkpoint_every", "must be above zero"));
         }
         Ok(())
     }
@@ -766,7 +760,10 @@ mod tests {
             json,
             r#"{"event_index":1000,"time_ms":61250,"digest":"0xfeedfacecafebeef"}"#
         );
-        assert_eq!(serde_json::from_str::<Checkpoint>(&json).unwrap(), checkpoint);
+        assert_eq!(
+            serde_json::from_str::<Checkpoint>(&json).unwrap(),
+            checkpoint
+        );
         // A digest above what a double holds comes back whole.
         let high = Checkpoint {
             digest: u64::MAX,
@@ -780,7 +777,10 @@ mod tests {
             r#"{"event_index":1,"time_ms":1,"digest":"0xzz"}"#,
             r#"{"event_index":1,"time_ms":1,"digest":"0x1","more":1}"#,
         ] {
-            assert!(serde_json::from_str::<Checkpoint>(refused).is_err(), "{refused}");
+            assert!(
+                serde_json::from_str::<Checkpoint>(refused).is_err(),
+                "{refused}"
+            );
         }
     }
 

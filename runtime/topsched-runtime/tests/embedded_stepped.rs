@@ -7,6 +7,7 @@ use topsched_runtime::embedded::agent::SignalKind;
 use topsched_runtime::embedded::{
     AgentBehaviour, DelayRange, EmbeddedError, Event, EventLog, Sender, SteppedRuntime,
 };
+use topsched_runtime::engine::triggers::TriggerReason;
 use topsched_runtime::prelude::*;
 use topsched_runtime::testing::{
     BootstrapBundle, ClusterPreset, TenancyPreset, WorkloadFactory, WorkloadMix,

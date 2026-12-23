@@ -22,9 +22,11 @@ use std::sync::Mutex;
 use topsched_simulator::replay::{digest, Checkpoint, ReplayFile, Replayer};
 use topsched_simulator::report::SimReport;
 use topsched_simulator::runner::{Runner, SimResult};
-use topsched_simulator::scenario::{ClusterSource, FaultSource, PolicySource, Scenario, WorkloadSource};
-use topsched_simulator::topsched_core::model::health::HealthState;
+use topsched_simulator::scenario::{
+    ClusterSource, FaultSource, PolicySource, Scenario, WorkloadSource,
+};
 use topsched_simulator::topsched_core::model::health::ComponentRef;
+use topsched_simulator::topsched_core::model::health::HealthState;
 use topsched_simulator::topsched_core::model::ids::{GpuId, NodeId};
 use topsched_simulator::topsched_runtime::testing::{ClusterPreset, TenancyPreset};
 use topsched_simulator::{Seed, SimError};
@@ -82,8 +84,11 @@ fn three_runs_of_each_of_a_hundred_seeds_are_the_same_byte_for_byte() {
     let next = AtomicU64::new(0);
     // Per seed: whether its three runs were the same, the digest of its
     // log, and how much was compared.
-    let done: Mutex<Vec<(u64, bool, u64, u64, usize, usize)>> = Mutex::new(Vec::new());
-    let threads = std::thread::available_parallelism().map_or(2, usize::from).min(8);
+    type OfASeed = (u64, bool, u64, u64, usize, usize);
+    let done: Mutex<Vec<OfASeed>> = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(8);
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| loop {
@@ -123,11 +128,7 @@ fn three_runs_of_each_of_a_hundred_seeds_are_the_same_byte_for_byte() {
     let mut done = done.into_inner().unwrap();
     done.sort_unstable();
     assert_eq!(done.len() as u64, SEEDS);
-    let differing: Vec<u64> = done
-        .iter()
-        .filter(|run| !run.1)
-        .map(|run| run.0)
-        .collect();
+    let differing: Vec<u64> = done.iter().filter(|run| !run.1).map(|run| run.0).collect();
     let events: u64 = done.iter().map(|run| run.3).sum();
     let report_bytes: usize = done.iter().map(|run| run.4).sum();
     let log_bytes: usize = done.iter().map(|run| run.5).sum();
@@ -236,9 +237,12 @@ fn a_recording_replays_and_its_file_is_written_and_read() {
     assert_eq!(read.log(), None);
     Replayer::verify(&read).unwrap();
     // What is no replay file says where it is not.
-    let error = ReplayFile::from_json(&file.to_json().replace("\"time_ms\"", "\"when\"")).unwrap_err();
+    let error =
+        ReplayFile::from_json(&file.to_json().replace("\"time_ms\"", "\"when\"")).unwrap_err();
     assert!(
-        error.path().is_some_and(|path| path.starts_with("checkpoints[0]")),
+        error
+            .path()
+            .is_some_and(|path| path.starts_with("checkpoints[0]")),
         "{error}"
     );
     assert!(matches!(
@@ -293,7 +297,10 @@ fn a_fault_planted_in_a_replay_is_found_at_the_event_it_was_planted_at() {
     for planted in places {
         let found = Replayer::new().inject(planted, host_down()).check(&file);
         let (event_index, detail) = divergence(found);
-        assert_eq!(event_index, planted, "planted after {planted} events: {detail}");
+        assert_eq!(
+            event_index, planted,
+            "planted after {planted} events: {detail}"
+        );
         // Both entries are there: what the replay wrote, the note of
         // the fault, and what the recording has in its place.
         assert!(detail.contains("replayed {"), "{detail}");
@@ -447,8 +454,7 @@ fn a_recording_that_was_changed_is_refused_or_found_out() {
     let (path, _) = refused(&|file| file.seed = Seed::new(43));
     assert_eq!(path.as_deref(), Some("seed"));
     let (path, text) = refused(&|file| {
-        file.versions
-            .insert("topsched-core".into(), "0.0.9".into());
+        file.versions.insert("topsched-core".into(), "0.0.9".into());
     });
     assert_eq!(path.as_deref(), Some("versions.topsched-core"), "{text}");
     assert!(text.contains("0.0.9"), "{text}");
@@ -517,11 +523,7 @@ fn a_resolved_scenario_names_no_file_and_runs_as_the_one_it_came_from() {
         serde_json::to_string(&spec).unwrap(),
     )
     .unwrap();
-    std::fs::write(
-        dir.join("parts/policy.toml"),
-        "backfill_enabled = false\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("parts/policy.toml"), "backfill_enabled = false\n").unwrap();
     let mut plan = FaultPlan {
         events: vec![
             (
@@ -653,10 +655,7 @@ metrics: {{ sample_every_ms: 1000 }}
     assert!(listed.len() < 8, "{}", listed.len());
     assert!(listed.iter().all(|timed| timed.at_ms <= 8_000));
     let (from_trace, inline) = (run(&early), run(&written_out));
-    assert_eq!(
-        from_trace.summary.counters.submitted,
-        listed.len() as u64
-    );
+    assert_eq!(from_trace.summary.counters.submitted, listed.len() as u64);
     assert_eq!(inline.event_log, from_trace.event_log);
 
     // A plan that is written out is held to the order of time, as one
@@ -666,5 +665,8 @@ metrics: {{ sample_every_ms: 1000 }}
         panic!("the plan is not written out");
     };
     plan.events.reverse();
-    assert_eq!(unsorted.validate().unwrap_err().path(), Some("faults.inline"));
+    assert_eq!(
+        unsorted.validate().unwrap_err().path(),
+        Some("faults.inline")
+    );
 }

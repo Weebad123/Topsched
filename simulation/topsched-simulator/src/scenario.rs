@@ -514,6 +514,67 @@ fn merge(base: &mut Value, overrides: &serde_json::Map<String, Value>) {
 }
 
 impl Scenario {
+    /// A scenario written in code: what a scenario file must say, and
+    /// for everything else the default the file's fields have. The
+    /// fields are public, and are set afterwards where a default will
+    /// not do. Nothing is checked here: [`validate`](Self::validate)
+    /// does that, and whatever runs the scenario calls it.
+    ///
+    /// ```
+    /// use topsched_simulator::scenario::{ArrivalPattern, ClusterSource, Scenario, WorkloadSource};
+    /// use topsched_simulator::topsched_runtime::testing::ClusterPreset;
+    /// use topsched_simulator::Seed;
+    ///
+    /// let scenario = Scenario::new(
+    ///     "small",
+    ///     Seed::new(7),
+    ///     3_600_000,
+    ///     ClusterSource::Preset(ClusterPreset::Tiny),
+    ///     WorkloadSource::Synthetic {
+    ///         dist: Default::default(),
+    ///         arrivals: ArrivalPattern::Poisson { mean_gap_ms: 60_000 },
+    ///         count: None,
+    ///     },
+    /// );
+    /// scenario.validate()?;
+    /// // As the same scenario read from a file would be.
+    /// let read = Scenario::from_json_str(&serde_json::to_string(&scenario).unwrap())?;
+    /// assert_eq!(read, scenario);
+    /// assert_eq!(read.fingerprint(), scenario.fingerprint());
+    /// # Ok::<(), topsched_simulator::SimError>(())
+    /// ```
+    #[must_use]
+    pub fn new(
+        name: impl Into<String>,
+        seed: Seed,
+        horizon_ms: u64,
+        cluster: ClusterSource,
+        workloads: WorkloadSource,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            description: String::new(),
+            seed,
+            horizon_ms,
+            cluster,
+            tenancy: TenancySource::default(),
+            policy: PolicySource::default(),
+            policy_overrides: None,
+            background: None,
+            workloads,
+            jobs: JobModelConfig::default(),
+            faults: FaultSource::default(),
+            agents: AgentModel::default(),
+            engine: EngineSim::default(),
+            metrics: MetricsConfig::default(),
+            invariants: InvariantConfig::default(),
+            stop: StopConfig::default(),
+            base_dir: None,
+            source: None,
+            digests: BTreeMap::new(),
+        }
+    }
+
     /// Reads a scenario from YAML and [validates](Self::validate) it.
     /// The files it names are taken relative to the working directory,
     /// and are not looked for.

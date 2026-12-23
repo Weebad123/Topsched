@@ -301,7 +301,12 @@ stop: { at_horizon: false, when_all_done: true }
 
 #[test]
 fn invariants_are_checked_when_their_turn_comes() {
-    let run = |extra: &str| Runner::new(scenario(21, 1, 120, extra)).unwrap().run().unwrap();
+    let run = |extra: &str| {
+        Runner::new(scenario(21, 1, 120, extra))
+            .unwrap()
+            .run()
+            .unwrap()
+    };
     // Every 100 events the state, every 250 the store, and the log at
     // the end.
     let result = run("invariants: { state_every_events: 100, store_every_events: 250 }");
@@ -312,9 +317,8 @@ fn invariants_are_checked_when_their_turn_comes() {
     );
     assert_eq!(result.violations, Vec::new());
     // Never, and not at the end either.
-    let result = run(
-        "invariants: { state_every_events: 0, store_every_events: 0, liveness_at_end: false }",
-    );
+    let result =
+        run("invariants: { state_every_events: 0, store_every_events: 0, liveness_at_end: false }");
     assert_eq!(result.summary.counters.invariant_checks, 0);
     // The checks are no part of what happens.
     let checked = run("invariants: { state_every_events: 1, store_every_events: 7 }");
@@ -401,7 +405,10 @@ fn a_violation_is_reported_once_and_stops_a_run_that_fails_fast() {
         .filter(|violation| violation.severity != Severity::Liveness)
         .filter_map(|violation| Some(violation.at?.step))
         .collect();
-    assert!(checked.windows(2).all(|pair| pair[0] <= pair[1]), "{checked:?}");
+    assert!(
+        checked.windows(2).all(|pair| pair[0] <= pair[1]),
+        "{checked:?}"
+    );
     // As an error, it is all of them.
     let all = result.violations.clone();
     assert_eq!(
@@ -577,7 +584,12 @@ fn hold_lazy_against_eager(scenario: &Scenario) -> (u64, u64, u64) {
         // The same workloads on the same GPUs in the same states, and
         // the same jobs as far along.
         let (one, other) = (eager.world(), lazy.world());
-        assert_eq!(picture(one), picture(other), "after {} events", eager.events());
+        assert_eq!(
+            picture(one),
+            picture(other),
+            "after {} events",
+            eager.events()
+        );
         assert_eq!(jobs(one), jobs(other), "after {} events", eager.events());
     }
     let (eager, lazy) = (eager.finish().unwrap(), lazy.finish().unwrap());
@@ -659,8 +671,7 @@ fn passing_over_the_cycles_with_nothing_to_decide_changes_no_result() {
     let text = serde_json::to_string(&crashing).unwrap();
     std::fs::write(dir.join("scenario.json"), text).unwrap();
     crashing = Scenario::load(dir.join("scenario.json")).unwrap();
-    crashing.faults =
-        topsched_simulator::scenario::FaultSource::Plan("plan.yaml".into());
+    crashing.faults = topsched_simulator::scenario::FaultSource::Plan("plan.yaml".into());
     let cycles = hold_lazy_against_eager(&crashing);
     assert!(cycles.2 > 0);
 
@@ -701,7 +712,11 @@ fn a_report_is_written_three_ways_and_in_integers() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut scenario = scenario(77, 2, 60, "");
-    std::fs::write(dir.join("day.json"), serde_json::to_string(&scenario).unwrap()).unwrap();
+    std::fs::write(
+        dir.join("day.json"),
+        serde_json::to_string(&scenario).unwrap(),
+    )
+    .unwrap();
     scenario = Scenario::load(dir.join("day.json")).unwrap();
     let result = Runner::new(scenario.clone()).unwrap().run().unwrap();
     let report = SimReport::from(&result, &scenario);
@@ -747,15 +762,31 @@ fn a_report_is_written_three_ways_and_in_integers() {
         result.outcomes.len()
     );
     assert_eq!(deterministic["violations"], Value::Array(Vec::new()));
-    assert_eq!(deterministic["event_log"]["entries"], result.event_log.len());
+    assert_eq!(
+        deterministic["event_log"]["entries"],
+        result.event_log.len()
+    );
     // Nothing of the wall clock is in the deterministic part, and all
     // of it is in the other.
     assert_eq!(
-        value["perf"].as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["build_ms", "events_per_sec", "step_p50_us", "step_p99_us", "wall_ms"]
+        value["perf"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        [
+            "build_ms",
+            "events_per_sec",
+            "step_p50_us",
+            "step_p99_us",
+            "wall_ms"
+        ]
     );
     assert_eq!(
-        format!("{}\n", topsched_testkit::invariants::canonical_json(deterministic)),
+        format!(
+            "{}\n",
+            topsched_testkit::invariants::canonical_json(deterministic)
+        ),
         format!("{}\n", report.deterministic_json())
     );
     // A second run has the same deterministic part, to the byte.
@@ -767,7 +798,9 @@ fn a_report_is_written_three_ways_and_in_integers() {
 
     // -- Markdown ------------------------------------------------------
     let markdown = report.to_markdown();
-    assert!(markdown.starts_with("# Simulation report: runner\n\nA scalable unit, | and its day.\n"));
+    assert!(
+        markdown.starts_with("# Simulation report: runner\n\nA scalable unit, | and its day.\n")
+    );
     let summary = &result.summary;
     let percent = |bp: u32| format!("{}.{:02} %", bp / 100, bp % 100);
     let seconds = |ms: u64| format!("{}.{:03} s", ms / 1_000, ms % 1_000);
@@ -823,21 +856,27 @@ fn a_report_is_written_three_ways_and_in_integers() {
     let rows: Vec<&str> = csv.lines().collect();
     assert_eq!(rows.len(), result.series.len() + 1);
     let header: Vec<&str> = rows[0].split(',').collect();
-    assert_eq!(header[..7], [
-        "at_ms",
-        "gpus_total",
-        "gpus_healthy",
-        "gpus_allocated",
-        "gpus_running",
-        "gpus_idle_allocated",
-        "pending"
-    ]);
-    assert_eq!(header[header.len() - 4..], [
-        "fragmentation_bp_8",
-        "fragmentation_bp_72",
-        "largest_gang_8",
-        "largest_gang_72"
-    ]);
+    assert_eq!(
+        header[..7],
+        [
+            "at_ms",
+            "gpus_total",
+            "gpus_healthy",
+            "gpus_allocated",
+            "gpus_running",
+            "gpus_idle_allocated",
+            "pending"
+        ]
+    );
+    assert_eq!(
+        header[header.len() - 4..],
+        [
+            "fragmentation_bp_8",
+            "fragmentation_bp_72",
+            "largest_gang_8",
+            "largest_gang_72"
+        ]
+    );
     for (row, sample) in rows[1..].iter().zip(&result.series) {
         let fields: Vec<u64> = row.split(',').map(|field| field.parse().unwrap()).collect();
         assert_eq!(fields.len(), header.len());
@@ -849,7 +888,10 @@ fn a_report_is_written_three_ways_and_in_integers() {
             sample.pending.values().map(|n| u64::from(*n)).sum::<u64>()
         );
         assert_eq!(fields[6], fields[7..header.len() - 4].iter().sum::<u64>());
-        assert_eq!(fields[header.len() - 4], u64::from(sample.fragmentation_bp_8));
+        assert_eq!(
+            fields[header.len() - 4],
+            u64::from(sample.fragmentation_bp_8)
+        );
     }
 
     // -- Everything, in a directory -----------------------------------
@@ -861,7 +903,13 @@ fn a_report_is_written_three_ways_and_in_integers() {
         .collect();
     assert_eq!(
         names,
-        ["report.json", "report.md", "series.csv", "events.jsonl", "replay.json"]
+        [
+            "report.json",
+            "report.md",
+            "series.csv",
+            "events.jsonl",
+            "replay.json"
+        ]
     );
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     assert_eq!(read("report.json"), json);
@@ -878,11 +926,15 @@ fn a_report_is_written_three_ways_and_in_integers() {
     Replayer::verify(&file).unwrap();
     // A result that is not of the scenario is not written.
     let other = self::scenario(78, 2, 60, "");
-    let error = SimReport::from(&result, &other).write_all(&out).unwrap_err();
+    let error = SimReport::from(&result, &other)
+        .write_all(&out)
+        .unwrap_err();
     assert!(error.to_string().contains("fingerprint"), "{error}");
     // A directory that cannot be made is said.
     std::fs::write(dir.join("file"), "").unwrap();
-    let error = report.write_all(dir.join("file").join("under")).unwrap_err();
+    let error = report
+        .write_all(dir.join("file").join("under"))
+        .unwrap_err();
     assert!(matches!(error, SimError::Io(_)), "{error}");
     let _ = Seed::new(0);
 }

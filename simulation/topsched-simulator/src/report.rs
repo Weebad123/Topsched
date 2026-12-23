@@ -83,7 +83,7 @@ pub fn grouped(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(' ');
         }
         out.push(digit);
@@ -96,11 +96,8 @@ fn mean(values: impl Iterator<Item = u64>) -> u64 {
     let (sum, count) = values.fold((0_u128, 0_u128), |(sum, count), value| {
         (sum + u128::from(value), count + 1)
     });
-    if count == 0 {
-        0
-    } else {
-        u64::try_from(sum / count).unwrap_or(u64::MAX)
-    }
+    sum.checked_div(count)
+        .map_or(0, |mean| u64::try_from(mean).unwrap_or(u64::MAX))
 }
 
 /// A cell of a Markdown table: what would end the cell or the row is
@@ -432,8 +429,9 @@ impl<'a> SimReport<'a> {
     /// of the scenario.
     pub fn write_all(&self, dir: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
         let dir = dir.as_ref();
-        let failed =
-            |path: &Path, error: std::io::Error| SimError::Io(format!("{}: {error}", path.display()));
+        let failed = |path: &Path, error: std::io::Error| {
+            SimError::Io(format!("{}: {error}", path.display()))
+        };
         std::fs::create_dir_all(dir).map_err(|error| failed(dir, error))?;
         let replay = ReplayFile::new(self.scenario, self.result)?;
         let files = [

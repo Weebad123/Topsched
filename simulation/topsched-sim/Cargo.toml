@@ -1,10 +1,23 @@
 [package]
 name = "topsched-sim"
+description = "The simulation layer of topsched behind one crate: the testing toolkit and the discrete-event simulator, with one prelude for building, running, comparing and studying simulations."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-topsched-simulator = { path = "../topsched-simulator" }
+# The member crates, in dependency order: the simulator is built on
+# the testkit.
 topsched-testkit = { path = "../topsched-testkit" }
+topsched-simulator = { path = "../topsched-simulator" }
+# The layer below, re-exported whole: the scheduler a simulation runs,
+# its prelude, and the cluster presets and the standard tenancy a
+# scenario names.
+topsched-runtime = { path = "../../runtime/topsched-runtime", default-features = false, features = ["testing"] }
+
+[features]
+default = ["studies"]
+# `studies`: parameter sweeps and capacity studies, which run a
+# scenario many times over.
+studies = []

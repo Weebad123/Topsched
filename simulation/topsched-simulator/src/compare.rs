@@ -598,8 +598,8 @@ impl ComparisonReport {
     pub fn common_inputs(&self) -> Vec<bool> {
         (0..self.seeds.len())
             .map(|seed| {
-                let mut inputs =
-                    (0..self.variants.len()).filter_map(|v| Some(self.runs.get(&(v, seed))?.inputs));
+                let mut inputs = (0..self.variants.len())
+                    .filter_map(|v| Some(self.runs.get(&(v, seed))?.inputs));
                 let first = inputs.next();
                 inputs.all(|other| Some(other) == first)
             })
@@ -940,15 +940,15 @@ impl Comparison {
         let threads = self.threads.min(jobs.len()).max(1);
         std::thread::scope(|scope| {
             for _ in 0..threads {
-                scope.spawn(|| loop {
-                    let Some(&(variant, seed)) = jobs.get(next.fetch_add(1, Ordering::Relaxed))
-                    else {
-                        break;
-                    };
-                    let record = self.run_one(variant, seed);
-                    done.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert((variant, seed), record);
+                scope.spawn(|| {
+                    while let Some(&(variant, seed)) =
+                        jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        let record = self.run_one(variant, seed);
+                        done.lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert((variant, seed), record);
+                    }
                 });
             }
         });
@@ -1045,7 +1045,10 @@ mod tests {
         let one = Big::from(1);
         let sum = max.add(&one);
         assert_eq!(sum, Big(vec![0, 0, 1]));
-        assert_eq!(Big::from(u64::from(u32::MAX)).times(u32::MAX), Big::from(0xffff_fffe_0000_0001));
+        assert_eq!(
+            Big::from(u64::from(u32::MAX)).times(u32::MAX),
+            Big::from(0xffff_fffe_0000_0001)
+        );
         assert!(max.at_most(&sum) && !sum.at_most(&max) && max.at_most(&max));
         assert_eq!(Big::from(0), Big(vec![]));
         assert!(Big::from(0).at_most(&one));
@@ -1057,7 +1060,7 @@ mod tests {
     fn the_critical_values_are_those_of_the_binomial_distribution() {
         let mut row = vec![Big::from(1)];
         let mut power = Big::from(1);
-        for n in 0..=200_usize {
+        for (n, listed) in SIGN_TEST_CRITICAL.iter().enumerate() {
             if n > 0 {
                 // The next row of the triangle, and the next power of two.
                 let mut next = vec![Big::from(1)];
@@ -1078,13 +1081,22 @@ mod tests {
                 }
                 critical = k as i64;
             }
-            assert_eq!(i64::from(SIGN_TEST_CRITICAL[n]), critical, "n = {n}");
+            assert_eq!(i64::from(*listed), critical, "n = {n}");
         }
         // The row of 200 sums to 2²⁰⁰: the triangle was built right.
         let total = row.iter().fold(Big::from(0), |sum, ways| sum.add(ways));
         assert_eq!(total, power);
         // Values a printed table has.
-        for (n, k) in [(6, 0), (9, 1), (12, 2), (20, 5), (25, 7), (30, 9), (50, 17), (100, 39)] {
+        for (n, k) in [
+            (6, 0),
+            (9, 1),
+            (12, 2),
+            (20, 5),
+            (25, 7),
+            (30, 9),
+            (50, 17),
+            (100, 39),
+        ] {
             assert_eq!(SIGN_TEST_CRITICAL[n], k, "n = {n}");
         }
     }
@@ -1121,7 +1133,10 @@ mod tests {
             lower.differences,
             [Some(-10), Some(20), Some(0), None, None, Some(-30)]
         );
-        assert_eq!((lower.pairs, lower.wins, lower.losses, lower.ties), (4, 2, 1, 1));
+        assert_eq!(
+            (lower.pairs, lower.wins, lower.losses, lower.ties),
+            (4, 2, 1, 1)
+        );
         // −20 over four, and the median of −30, −10, 0, 20 is −5.
         assert_eq!(lower.mean_milli, Some(-5_000));
         assert_eq!(lower.median_milli, Some(-5_000));
@@ -1134,16 +1149,28 @@ mod tests {
         // A mean that is no whole number, towards zero; a median of an
         // even number that falls between two.
         let odd = VariantDelta::of("v", &[Some(0); 3], &[Some(1), Some(1), Some(2)], true);
-        assert_eq!((odd.mean_milli, odd.median_milli), (Some(1_333), Some(1_000)));
+        assert_eq!(
+            (odd.mean_milli, odd.median_milli),
+            (Some(1_333), Some(1_000))
+        );
         let even = VariantDelta::of("v", &[Some(0); 2], &[Some(-1), Some(-2)], true);
-        assert_eq!((even.mean_milli, even.median_milli), (Some(-1_500), Some(-1_500)));
+        assert_eq!(
+            (even.mean_milli, even.median_milli),
+            (Some(-1_500), Some(-1_500))
+        );
         // No pair at all.
         let none = VariantDelta::of("v", &[None], &[Some(1)], true);
-        assert_eq!((none.pairs, none.mean_milli, none.median_milli), (0, None, None));
+        assert_eq!(
+            (none.pairs, none.mean_milli, none.median_milli),
+            (0, None, None)
+        );
 
         // Seven wins of seven are significant: the critical value is 0.
         let seven = VariantDelta::of("v", &[Some(10); 7], &[Some(9); 7], false);
-        assert_eq!((seven.wins, seven.critical, seven.verdict), (7, Some(0), Verdict::Better));
+        assert_eq!(
+            (seven.wins, seven.critical, seven.verdict),
+            (7, Some(0), Verdict::Better)
+        );
     }
 
     #[test]

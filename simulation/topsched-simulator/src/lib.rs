@@ -42,7 +42,7 @@
 //! | [`faults`] | What is down, counted so that overlapping faults heal right, and the [injector](faults::injector) that carries a fault plan out. |
 //! | [`metrics`] | What a run is measured by: a histogram, the time of every GPU, samples, outcomes, counters and the summary. |
 //! | [`runner`] | A scenario run from its start to its end: the [`Runner`](runner::Runner), who may [watch](runner::Observer) it, and the [`SimResult`](runner::SimResult). |
-//! | [`report`] | A run written down: [`SimReport`](report::SimReport), as JSON, Markdown and CSV. |
+//! | [`mod@report`] | A run written down: [`SimReport`](report::SimReport), as JSON, Markdown and CSV. |
 //! | [`replay`] | A run run again and held against itself: the [`ReplayFile`](replay::ReplayFile) and the [`Replayer`](replay::Replayer). |
 //! | [`compare`] | Policies compared on the same days: [`Comparison`](compare::Comparison). |
 //! | [`prelude`] | What most uses need, in one import. |
