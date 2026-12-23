@@ -141,6 +141,9 @@ pub struct Scenario {
     /// The directory of the file the scenario was loaded from.
     #[serde(skip)]
     base_dir: Option<PathBuf>,
+    /// The file the scenario was loaded from, as it was named.
+    #[serde(skip)]
+    source: Option<PathBuf>,
     /// The FNV-1a hashes of the files the scenario names, by the path
     /// of the field that names them: read when it was loaded.
     #[serde(skip)]
@@ -159,6 +162,10 @@ pub enum ClusterSource {
     /// A topology specification in a YAML or JSON file, relative to
     /// the scenario's file: `{ file: clusters/lab.yaml }`.
     File(PathBuf),
+    /// A topology specification written out in the scenario itself:
+    /// `{ inline: { kind: generated, generator: { ... } } }`. What a
+    /// file becomes when a scenario is [resolved](Scenario::resolved).
+    Inline(TopologySpec),
 }
 
 /// Who uses the cluster.
@@ -199,6 +206,10 @@ pub enum PolicySource {
     /// A policy in a TOML file, relative to the scenario's file:
     /// `{ file: policies/strict.toml }`.
     File(PathBuf),
+    /// A policy written out in the scenario itself, every field of it:
+    /// `{ inline: { ... } }`. What a policy becomes when a scenario is
+    /// [resolved](Scenario::resolved).
+    Inline(Box<PolicyConfig>),
 }
 
 /// Work on the cluster when the run begins: background jobs that hold
@@ -281,7 +292,8 @@ fn real_speed() -> u32 {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TimedWorkload {
-    /// When, in milliseconds from the start. At most the horizon.
+    /// When, in milliseconds from the start. At most the horizon, if
+    /// the run stops there.
     pub at_ms: u64,
     /// The workload.
     pub workload: Workload,
@@ -319,6 +331,10 @@ pub enum FaultSource {
     /// A fault plan in a YAML or JSON file, relative to the scenario's
     /// file: `{ plan: faults/rack-loss.yaml }`.
     Plan(PathBuf),
+    /// A fault plan written out in the scenario itself: `{ inline: {
+    /// events: [...] } }`, in the order of time. What a plan in a file
+    /// becomes when a scenario is [resolved](Scenario::resolved).
+    Inline(FaultPlan),
 }
 
 /// How the node agents behave.
@@ -578,6 +594,7 @@ impl Scenario {
         } else {
             Self::parse_yaml(&text)?
         };
+        scenario.source = Some(path.to_path_buf());
         let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
         scenario.base_dir = Some(if dir.as_os_str().is_empty() {
             PathBuf::from(".")
@@ -601,6 +618,22 @@ impl Scenario {
     #[must_use]
     pub fn base_dir(&self) -> Option<&Path> {
         self.base_dir.as_deref()
+    }
+
+    /// The file the scenario was loaded from, as it was named; `None`
+    /// for one read from text.
+    #[must_use]
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
+    }
+
+    /// The scenario without the file it came from: its own file paths
+    /// are then taken relative to the working directory, and it has
+    /// the fingerprint of the same scenario read from text.
+    pub(crate) fn detach(&mut self) {
+        self.base_dir = None;
+        self.source = None;
+        self.digests.clear();
     }
 
     /// `path`, as the scenario means it: relative to the directory of
@@ -646,6 +679,7 @@ impl Scenario {
     pub fn policy(&self) -> Result<PolicyConfig> {
         let base = match &self.policy {
             PolicySource::Default => PolicyConfig::default(),
+            PolicySource::Inline(policy) => (**policy).clone(),
             PolicySource::Toml(text) => toml::from_str(text).map_err(|error| {
                 SimError::scenario("policy.toml", format!("not a policy: {error}"))
             })?,
@@ -884,7 +918,7 @@ impl Scenario {
                         SimError::scenario(field, message).at_index("workloads.explicit", index)
                     };
                     let workload = &item.workload;
-                    if item.at_ms > self.horizon_ms {
+                    if self.stop.at_horizon && item.at_ms > self.horizon_ms {
                         found.push(at(
                             "at_ms",
                             format!(
@@ -948,6 +982,14 @@ impl Scenario {
             found.push(problem.at("jobs"));
         }
         let mut wrong = |path: &str, message: String| found.push(SimError::scenario(path, message));
+        if let FaultSource::Inline(plan) = &self.faults {
+            if !plan.is_sorted() {
+                wrong(
+                    "faults.inline",
+                    "the events are not in the order of time".into(),
+                );
+            }
+        }
         if let FaultSource::Model(model) = &self.faults {
             if model.correlated_bp > FULL_BP {
                 wrong(
@@ -1003,6 +1045,26 @@ impl Scenario {
             wrong("stop.max_events", "must be above zero".into());
         }
         found
+    }
+
+    /// The scenario with nothing left to look up: a cluster, a policy,
+    /// a trace and a fault plan that were in files are written out in
+    /// it — `inline`, and the trace as `explicit` workloads, those that
+    /// arrive by the horizon — the policy's overrides are applied, and
+    /// it no longer knows the file it came from. It runs as this one
+    /// runs, event for event, wherever it is taken; it is what a
+    /// [replay file](crate::replay::ReplayFile) carries.
+    ///
+    /// Its fingerprint is its own: that of a scenario which names no
+    /// file.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Scenario`] if the scenario does not
+    /// [validate](Self::validate) or a file it names cannot be read;
+    /// [`SimError::Trace`] if its trace cannot.
+    pub fn resolved(&self) -> Result<Self> {
+        crate::world::resolve(self)
     }
 
     /// The fingerprint of the scenario: the FNV-1a hash of the

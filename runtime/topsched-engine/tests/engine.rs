@@ -296,6 +296,206 @@ fn an_idle_engine_does_not_write_for_nothing_and_keeps_its_lease() {
     assert_eq!(node.core.mirror_reloads(), 0);
 }
 
+/// Steps `node` lazily at `now`.
+fn lazily(node: &mut Node, now: u64) -> topsched_engine::engine::StepReport {
+    node.core
+        .step_lazily(at(now))
+        .unwrap_or_else(|error| panic!("{}: the lazy step failed: {error}", node.name))
+}
+
+#[test]
+fn a_lazy_step_passes_over_the_cycles_with_nothing_to_decide() {
+    // Two stores that are given the same at the same times, each with
+    // an engine: one stepped plainly, one lazily.
+    let mut plain_world = World::new(2, 2);
+    let mut lazy_world = World::new(2, 2);
+    let mut plain = plain_world.node("node-a");
+    let mut lazy = lazy_world.node("node-a");
+
+    // The first step takes the lead, and its cycle is run either way:
+    // it is the one that holds the claims against the allocations.
+    let first = lazily(&mut lazy, lazy_world.now);
+    assert!(first.leader && first.ran_cycle);
+    assert_eq!(first.reason, Some(TriggerReason::Timer));
+    assert_eq!(plain.step(plain_world.now).reason, Some(TriggerReason::Timer));
+    assert_eq!(lazy.core.cycles_passed_over(), 0);
+    let epoch = lazy.core.status().epoch;
+
+    // A minute in which nothing happens. Stepped plainly, the engine
+    // runs a cycle a second and writes its number; stepped lazily, it
+    // runs none and writes nothing. It keeps its lease all the same,
+    // through six lifetimes of it, and its timer runs on.
+    assert!(!lazy.core.has_time_dependent_work(at(lazy_world.now)));
+    let revisions = (
+        plain_world.store.current_revision().get(),
+        lazy_world.store.current_revision().get(),
+    );
+    for _ in 0..600 {
+        plain_world.now += 100;
+        lazy_world.now += 100;
+        let ran = plain.step(plain_world.now);
+        let passed = lazily(&mut lazy, lazy_world.now);
+        assert!(passed.leader && !passed.ran_cycle);
+        assert_eq!(passed.reason, None);
+        assert_eq!(passed.units_committed, 0);
+        assert!(ran.leader);
+        // Each wakes when the other does.
+        assert_eq!(
+            lazy.core.next_wakeup(at(lazy_world.now)),
+            plain.core.next_wakeup(at(plain_world.now))
+        );
+    }
+    assert_eq!(plain_world.store.current_revision().get(), revisions.0 + 60);
+    assert_eq!(lazy_world.store.current_revision().get(), revisions.1);
+    assert_eq!(lazy.core.cycles_passed_over(), 60);
+    assert_eq!(plain.core.cycles_passed_over(), 0);
+    assert!(lazy.leads());
+    assert_eq!(lazy.core.status().epoch, epoch);
+    // Sixty cycles the one ran and the other did not: their numbers
+    // are that far apart.
+    assert_eq!(plain.core.status().last_cycle.unwrap().number, 61);
+    assert_eq!(lazy.core.status().last_cycle.unwrap().number, 1);
+
+    // Work arrives. Both run a cycle for it in the same step, for the
+    // same reason, and decide the same.
+    plain_world.submit_spec(batch("w1", 4));
+    lazy_world.submit_spec(batch("w1", 4));
+    plain_world.now += 100;
+    lazy_world.now += 100;
+    let (ran, also) = (
+        plain.step(plain_world.now),
+        lazily(&mut lazy, lazy_world.now),
+    );
+    assert_eq!(
+        (also.ran_cycle, also.reason, also.units_committed),
+        (ran.ran_cycle, ran.reason, ran.units_committed)
+    );
+    assert_eq!(also.reason, Some(TriggerReason::Change));
+    // The allocation is named after the cycle that placed it.
+    plain.step(plain_world.now);
+    lazily(&mut lazy, lazy_world.now);
+    let ids = |node: &Node| -> Vec<String> {
+        node.core
+            .mirror()
+            .snapshot
+            .allocations()
+            .keys()
+            .map(ToString::to_string)
+            .collect()
+    };
+    assert_eq!(ids(&plain), ["w1-c62"]);
+    assert_eq!(ids(&lazy), ["w1-c2"]);
+    let gpus = |node: &Node| -> Vec<Vec<GpuId>> {
+        node.core
+            .mirror()
+            .snapshot
+            .allocations()
+            .values()
+            .map(Allocation::gpus)
+            .collect()
+    };
+    assert_eq!(gpus(&lazy), gpus(&plain));
+
+    // The allocation waits for its fabric, which never comes. Until
+    // its deadline, two minutes on, a cycle on the timer has nothing
+    // to decide; when the deadline has come it has, and it is run:
+    // both engines roll the allocation back in the same step.
+    assert!(!lazy.core.has_time_dependent_work(at(lazy_world.now)));
+    let committed_at = lazy_world.now;
+    let mut rolled_back = None;
+    for step in 0..1_300 {
+        plain_world.now += 100;
+        lazy_world.now += 100;
+        let ran = plain.step(plain_world.now);
+        let also = lazily(&mut lazy, lazy_world.now);
+        if rolled_back.is_none() {
+            assert_eq!(
+                ran.units_committed, also.units_committed,
+                "step {step}: {ran:?} and {also:?}"
+            );
+            if also.units_committed > 0 {
+                assert!(also.ran_cycle);
+                assert_eq!(also.reason, Some(TriggerReason::Timer));
+                rolled_back = Some(lazy_world.now);
+                break;
+            }
+            assert!(!also.ran_cycle, "step {step}");
+        }
+    }
+    let rolled_back = rolled_back.expect("the deadline came");
+    let waited = rolled_back - committed_at;
+    assert!((120_000..=121_100).contains(&waited), "{waited}");
+    // What waits again is tried again: time-dependent work, from now
+    // until it is placed.
+    plain.step(plain_world.now);
+    lazily(&mut lazy, lazy_world.now);
+    assert_eq!(status_of(lazy.core.mirror(), "w1"), "pending");
+    assert_eq!(status_of(plain.core.mirror(), "w1"), "pending");
+    assert!(lazy.core.has_time_dependent_work(at(lazy_world.now)));
+    let passed = lazy.core.cycles_passed_over();
+    assert!(passed > 150, "{passed}");
+
+    // It is placed again and answered this time, signal by signal,
+    // until it runs. Then nothing waits and nothing is due.
+    for _ in 0..12 {
+        for (world, node) in [(&mut plain_world, &mut plain), (&mut lazy_world, &mut lazy)] {
+            for signal in progress_of(node.core.mirror()) {
+                node.core.inbox().push(signal).unwrap();
+            }
+            world.now += 100;
+        }
+        plain.step(plain_world.now);
+        lazily(&mut lazy, lazy_world.now);
+        plain.step(plain_world.now);
+        lazily(&mut lazy, lazy_world.now);
+    }
+    for node in [&plain, &lazy] {
+        assert_eq!(
+            state_of(node.core.mirror(), "w1"),
+            Some(AllocationState::Running)
+        );
+    }
+    assert_eq!(gpus(&lazy), gpus(&plain));
+    assert!(!lazy.core.has_time_dependent_work(at(lazy_world.now)));
+    // No cycle with something to decide was passed over on the way.
+    let before = lazy.core.cycles_passed_over();
+    for _ in 0..50 {
+        lazy_world.now += 100;
+        assert!(!lazily(&mut lazy, lazy_world.now).ran_cycle);
+    }
+    assert_eq!(lazy.core.cycles_passed_over(), before + 5);
+    // The plain step never passes one over.
+    assert_eq!(plain.core.cycles_passed_over(), 0);
+
+    // An allocation that has ended is dropped ten minutes later: until
+    // then nothing is due, then something is.
+    lazy.core
+        .inbox()
+        .push(Signal::JobFinished { workload: wid("w1") })
+        .unwrap();
+    for _ in 0..6 {
+        for signal in progress_of(lazy.core.mirror()) {
+            lazy.core.inbox().push(signal).unwrap();
+        }
+        lazy_world.now += 100;
+        lazily(&mut lazy, lazy_world.now);
+        lazily(&mut lazy, lazy_world.now);
+    }
+    assert_eq!(
+        state_of(lazy.core.mirror(), "w1"),
+        Some(AllocationState::Released)
+    );
+    assert!(!lazy.core.has_time_dependent_work(at(lazy_world.now)));
+    assert!(!lazy.core.has_time_dependent_work(at(lazy_world.now + 599_000)));
+    assert!(lazy.core.has_time_dependent_work(at(lazy_world.now + 601_000)));
+    lazy_world.now += 601_000;
+    let removed = lazily(&mut lazy, lazy_world.now);
+    assert!(removed.ran_cycle && removed.units_committed == 1);
+    lazily(&mut lazy, lazy_world.now);
+    assert_eq!(state_of(lazy.core.mirror(), "w1"), None);
+    assert!(!lazy.core.has_time_dependent_work(at(lazy_world.now)));
+}
+
 #[test]
 fn a_follower_mirrors_everything_and_commits_nothing() {
     let mut world = World::new(2, 2);

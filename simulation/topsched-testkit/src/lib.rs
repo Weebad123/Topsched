@@ -66,6 +66,10 @@ pub use topsched_topology;
 
 pub use crate::seed::{ReproLine, Rng, Seed};
 
+/// The version of the testkit: the version of this crate, which it
+/// shares with the workspace.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The examples of the README, compiled and run with the doc tests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]

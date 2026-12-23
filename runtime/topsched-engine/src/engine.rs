@@ -28,6 +28,19 @@
 //!    that committed are sent, and the decisions are kept for
 //!    [`EngineCore::explain`].
 //!
+//! # A cycle with nothing to do
+//!
+//! A cycle that starts for no reason but the timer finds, most of the
+//! time on a quiet cluster, nothing to decide: it writes its number and
+//! nothing else. [`EngineCore::has_time_dependent_work`] says whether
+//! such a cycle could decide anything at all, and
+//! [`EngineCore::step_lazily`] is a step that passes the cycle over if
+//! not: everything else of the step is done, and the timer and the
+//! minimum gap count on as if the cycle had run, so that every later
+//! cycle starts when it would have. It is for whoever steps an engine
+//! through a long time in which little happens — a simulator — and
+//! [`EngineCore::step`] never does it.
+//!
 //! # What keeps it safe
 //!
 //! * **Only the leader commits**, and the store checks it: every
@@ -71,7 +84,7 @@ use topsched_core::cycle::rng::derive_seed;
 use topsched_core::cycle::{ExplainIndex, PolicySet};
 use topsched_core::model::gpu::GpuModel;
 use topsched_core::prelude::{
-    DecisionRecord, DurationMs, Epoch, Notice, PolicyRegistry, PriorityRegistry, QueueRegistry,
+    AllocationState, DecisionRecord, DurationMs, Epoch, Notice, PolicyRegistry, PriorityRegistry, QueueRegistry,
     Revision, Scheduler, Signal, Timestamp, Topology, Workload, WorkloadId,
 };
 use topsched_store::keys::ROOT;
@@ -363,6 +376,8 @@ pub struct EngineCore {
     /// The GPU models the cluster has: what the free GPUs are counted
     /// over, at every step.
     models: BTreeSet<GpuModel>,
+    /// How many cycles [`step_lazily`](Self::step_lazily) passed over.
+    passed_over: u64,
 }
 
 impl fmt::Debug for EngineCore {
@@ -458,6 +473,7 @@ impl EngineCore {
             check_claims: true,
             last_cycle: None,
             last_commit: None,
+            passed_over: 0,
         };
         core.set_gauges(false);
         Ok(core)
@@ -627,6 +643,81 @@ impl EngineCore {
         wake.max(now)
     }
 
+    /// Whether a cycle that ran at `now` for no reason but the timer —
+    /// nothing in the store has changed since the last one, and no
+    /// signal waits — could decide anything. It could if any of this
+    /// holds in the engine's mirror:
+    ///
+    /// * **A workload waits.** It is tried again in every cycle and the
+    ///   attempt is counted, which is what decides when a reservation
+    ///   or a preemption is planned for it; and by waiting it gains on
+    ///   the others, at the thresholds of the policy's aging.
+    /// * **There is a reservation.** It expires when its time is up,
+    ///   is consumed or cancelled with its owner, and is removed once
+    ///   it has ended.
+    /// * **A preemption is in flight**: it is carried out at its
+    ///   deadline.
+    /// * **A deadline has come**: of an allocation that waits for its
+    ///   fabric, its binding or its release, or of a workload the
+    ///   scheduler means to stop.
+    /// * **An allocation is to be carried or dropped**: one that waits
+    ///   for a signal and has no deadline yet, one that has ended and
+    ///   is not counted as ended yet, or one that ended longer ago
+    ///   than the policy's `retain_terminal_for`.
+    ///
+    /// If none holds, the cycle would write its own number and nothing
+    /// else, at `now` and at any later time until something changes or
+    /// the earliest of those deadlines comes.
+    #[must_use]
+    pub fn has_time_dependent_work(&self, now: Timestamp) -> bool {
+        let mirror = self.feed.mirror();
+        let carry = &mirror.carry;
+        // A cycle never runs before usage was last counted.
+        let now = now.max(mirror.history.last_update());
+        if !mirror.queues.pending().is_empty()
+            || !mirror.snapshot.reservations().is_empty()
+            || !carry.preemptions_in_flight.is_empty()
+        {
+            return true;
+        }
+        if carry.stop_deadlines.values().any(|at| *at <= now)
+            || carry
+                .deadlines
+                .values()
+                .any(|(_, deadline)| *deadline <= now)
+        {
+            return true;
+        }
+        let retain = mirror.policy.retain_terminal_for;
+        if carry
+            .terminal_since
+            .values()
+            .any(|since| now.saturating_sub(*since) > retain)
+        {
+            return true;
+        }
+        mirror
+            .snapshot
+            .allocations()
+            .iter()
+            .any(|(id, allocation)| match allocation.state() {
+                AllocationState::Committed
+                | AllocationState::FabricReady
+                | AllocationState::Releasing => !carry.deadlines.contains_key(id),
+                AllocationState::Released | AllocationState::RolledBack => {
+                    !carry.terminal_since.contains_key(id)
+                }
+                AllocationState::Bound | AllocationState::Running => false,
+            })
+    }
+
+    /// How many cycles [`step_lazily`](Self::step_lazily) has passed
+    /// over since the engine started.
+    #[must_use]
+    pub fn cycles_passed_over(&self) -> u64 {
+        self.passed_over
+    }
+
     /// Takes in what the watch has delivered.
     fn poll(&mut self, now: Timestamp, warnings: &mut Vec<String>) -> Result<MirrorChange> {
         let elector = &mut self.elector;
@@ -673,6 +764,39 @@ impl EngineCore {
     /// does the rest. That another engine leads, or that a unit lost to
     /// another write, is no error: the report says so.
     pub fn step(&mut self, now: Timestamp) -> Result<StepReport> {
+        self.step_with(now, false)
+    }
+
+    /// As [`step`](Self::step), but a cycle with nothing to do is
+    /// passed over: one that would start for no reason but the timer,
+    /// while the claims need no check and there is
+    /// [no time-dependent work](Self::has_time_dependent_work).
+    ///
+    /// Such a cycle would decide nothing and write only its own number.
+    /// Passed over, it is counted as started and finished at `now` all
+    /// the same: the minimum gap and the interval run from `now`, so
+    /// every later cycle starts when it would have started after it.
+    /// What differs is what the cycle alone would have left behind: the
+    /// cycle counter is not advanced, so later cycles have lower
+    /// numbers, and with them their allocations' IDs, the seeds of
+    /// their tie-breaks and the store's revisions. Whoever needs those
+    /// as [`step`](Self::step) leaves them does not step lazily; with
+    /// [`tie_shuffle`](topsched_core::cycle::PolicyConfig::tie_shuffle)
+    /// the order of waiting workloads follows from the seed, and the
+    /// cycles decide differently.
+    ///
+    /// The report of a step that passed its cycle over says that no
+    /// cycle ran; [`cycles_passed_over`](Self::cycles_passed_over)
+    /// counts them.
+    ///
+    /// # Errors
+    ///
+    /// As [`step`](Self::step).
+    pub fn step_lazily(&mut self, now: Timestamp) -> Result<StepReport> {
+        self.step_with(now, true)
+    }
+
+    fn step_with(&mut self, now: Timestamp, lazily: bool) -> Result<StepReport> {
         let mut warnings = Vec::new();
 
         // 1. The mirror.
@@ -732,6 +856,18 @@ impl EngineCore {
                     self.awaited.get()
                 ));
             } else if let Some(reason) = self.triggers.should_run(now) {
+                if lazily
+                    && reason == TriggerReason::Timer
+                    && !self.check_claims
+                    && !self.has_time_dependent_work(now)
+                {
+                    // Nothing to decide: the cycle is over as it starts.
+                    self.triggers.on_cycle_finished(now, false);
+                    self.passed_over = self.passed_over.saturating_add(1);
+                    report.leader = true;
+                    self.set_gauges(true);
+                    return Ok(report);
+                }
                 // The claims are held against the allocations when
                 // this engine starts to lead, after a conflict, after
                 // the mirror was loaded again, and whenever a cycle

@@ -41,7 +41,30 @@
 //! | [`agents`] | The fabric controller and the node agents: the signals an allocation's life is made of, each after its delay. |
 //! | [`faults`] | What is down, counted so that overlapping faults heal right, and the [injector](faults::injector) that carries a fault plan out. |
 //! | [`metrics`] | What a run is measured by: a histogram, the time of every GPU, samples, outcomes, counters and the summary. |
+//! | [`runner`] | A scenario run from its start to its end: the [`Runner`](runner::Runner), who may [watch](runner::Observer) it, and the [`SimResult`](runner::SimResult). |
+//! | [`report`] | A run written down: [`SimReport`](report::SimReport), as JSON, Markdown and CSV. |
+//! | [`replay`] | A run run again and held against itself: the [`ReplayFile`](replay::ReplayFile) and the [`Replayer`](replay::Replayer). |
+//! | [`compare`] | Policies compared on the same days: [`Comparison`](compare::Comparison). |
+//! | [`prelude`] | What most uses need, in one import. |
 //! | [`workload`] | The workloads of a run: [traces](workload::traces) imported, [arrivals](workload::arrivals) generated, and how a [job](workload::jobs) progresses and accounts for the GPU time it holds. |
+//!
+//! # A run
+//!
+//! ```no_run
+//! use topsched_simulator::prelude::*;
+//!
+//! let scenario = Scenario::load("scenarios/nvl72-mixed.yaml")?;
+//! let result = Runner::new(scenario.clone())?.run()?;
+//! SimReport::from(&result, &scenario).write_all("target/nvl72-mixed")?;
+//! # Ok::<(), topsched_simulator::SimError>(())
+//! ```
+//!
+//! The example `simulate` does that for a scenario file, with the seed
+//! `TOPSCHED_SEED` names in place of the file's if it is set:
+//!
+//! ```text
+//! cargo run --release -p topsched-simulator --example simulate -- scenarios/nvl72-mixed.yaml --out target/nvl72-mixed
+//! ```
 //!
 //! # Errors
 //!
@@ -61,13 +84,17 @@ use topsched_testkit::invariants::{report, Violation};
 use topsched_testkit::TestkitError;
 
 pub mod agents;
+pub mod compare;
 pub mod events;
 pub mod faults;
 pub mod metrics;
+pub mod prelude;
+pub mod replay;
+pub mod report;
+pub mod runner;
 pub mod scenario;
 pub mod workload;
 pub mod world;
-// Coming next: runner, report, replay and compare.
 
 pub use topsched_core;
 pub use topsched_runtime;

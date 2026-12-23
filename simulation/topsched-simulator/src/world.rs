@@ -85,7 +85,7 @@ use topsched_core::topology::loader::from_spec;
 use topsched_core::topology::{Topology, TopologySpec};
 use topsched_runtime::embedded::{EmbeddedError, Event, EventLog, SteppedRuntime};
 use topsched_runtime::engine::config::{CycleTiming, LeaderConfig, PolicyRef};
-use topsched_runtime::engine::{EngineConfig, EngineError};
+use topsched_runtime::engine::{EngineConfig, EngineError, StepReport};
 use topsched_runtime::store::KvStore;
 use topsched_runtime::testing::{BootstrapBundle, ClusterPreset};
 use topsched_testkit::gen::{
@@ -102,8 +102,8 @@ use crate::events::{EventId, EventQueue, SimEvent, VirtualClock};
 use crate::faults::{injector, ActiveFaults};
 use crate::metrics::{ClusterReading, Hold, JobUsage, Metrics, Summary, WorkloadOutcome};
 use crate::scenario::{
-    read_document, AdversarialSet, ClusterSource, EngineSim, FaultSource, Scenario, TenancySource,
-    TimedWorkload, WorkloadSource,
+    read_document, AdversarialSet, ClusterSource, EngineSim, FaultSource, PolicySource, Scenario,
+    TenancySource, TimedWorkload, WorkloadSource,
 };
 use crate::workload::arrivals::ArrivalGenerator;
 use crate::workload::jobs::{
@@ -154,6 +154,9 @@ pub struct WorldCounters {
     pub signals_redelivered: u64,
     /// Times the engine was stepped.
     pub engine_steps: u64,
+    /// Cycles the engine passed over: due on the timer alone, with
+    /// nothing to decide. See [`World::set_lazy`].
+    pub cycles_passed_over: u64,
     /// Times the engine was started again.
     pub engine_restarts: u64,
     /// Background jobs put on the cluster before the run.
@@ -261,6 +264,10 @@ pub struct World {
     /// fresh.
     maybe_over: BTreeSet<WorkloadId>,
     over: bool,
+    /// Whether the engine passes over cycles with nothing to decide.
+    lazy: bool,
+    /// The reports of the engine's steps, kept for whoever watches.
+    reports: Option<Vec<StepReport>>,
 }
 
 impl std::fmt::Debug for World {
@@ -310,27 +317,18 @@ struct Tenancy {
     classes: Vec<PriorityClass>,
 }
 
-impl World {
-    // -- Building ------------------------------------------------------
+/// The cluster of a scenario, who uses it and by which policy.
+struct Site {
+    spec: TopologySpec,
+    topology: Arc<Topology>,
+    model: GpuModel,
+    gpus: u32,
+    tenancy: Tenancy,
+    policy: PolicyConfig,
+}
 
-    /// The world of `scenario`, at the start of its run: the cluster
-    /// bootstrapped, the background jobs on it, and the first events
-    /// scheduled — the first arrival, every fault, the first sample,
-    /// the engine's first wake-up, and the end.
-    ///
-    /// # Errors
-    ///
-    /// [`SimError::Scenario`] if the scenario does not
-    /// [validate](Scenario::validate), or names a cluster, a trace or
-    /// a fault plan that cannot be read; [`SimError::Runtime`] if the
-    /// scheduler cannot be started on it; [`SimError::Testkit`] if a
-    /// generator refuses what the scenario asks of it.
-    pub fn build(scenario: Scenario) -> Result<Self> {
-        scenario.validate()?;
-        let seed = scenario.seed;
-        let gen = GenConfig::new(seed);
-
-        // The cluster, who uses it, and the policy.
+impl Site {
+    fn of(scenario: &Scenario) -> Result<Self> {
         let spec = match &scenario.cluster {
             ClusterSource::Preset(preset) => preset.topology_spec(),
             ClusterSource::Generator(generator) => TopologySpec::Generated {
@@ -338,6 +336,7 @@ impl World {
             },
             ClusterSource::File(path) => read_document(&scenario.resolve_path(path))
                 .map_err(|why| SimError::scenario("cluster.file", why))?,
+            ClusterSource::Inline(spec) => spec.clone(),
         };
         let topology = Arc::new(
             from_spec(&spec).map_err(|error| SimError::scenario("cluster", error.to_string()))?,
@@ -364,7 +363,142 @@ impl World {
                 classes: classes.clone(),
             },
         };
-        let policy = scenario.policy()?;
+        Ok(Self {
+            spec,
+            topology,
+            model,
+            gpus,
+            tenancy,
+            policy: scenario.policy()?,
+        })
+    }
+}
+
+/// The workloads of the trace `scenario` names, each with its time of
+/// arrival.
+fn imported(
+    scenario: &Scenario,
+    topology: &Arc<Topology>,
+    tenancy: &Tenancy,
+    model: &GpuModel,
+    gpus: u32,
+    origin: topsched_core::model::ids::Timestamp,
+    rng: &mut Rng,
+) -> Result<Vec<TimedWorkload>> {
+    let WorkloadSource::Trace {
+        path,
+        format,
+        time_scale_bp,
+        limit,
+    } = &scenario.workloads
+    else {
+        return Ok(Vec::new());
+    };
+    let domain = largest_nvlink_domain(topology);
+    let tenancy_ctx = TenancyCtx::new(
+        tenancy.tenants.clone(),
+        tenancy.queues.clone(),
+        tenancy.classes.clone(),
+        BTreeSet::from([model.clone()]),
+        gpus,
+        domain,
+    )?;
+    let options = ImportOptions {
+        time_scale_bp: *time_scale_bp,
+        limit: *limit,
+        origin,
+    };
+    let imported = import_file(
+        scenario.resolve_path(path),
+        format,
+        &options,
+        &tenancy_ctx,
+        domain,
+        rng,
+    )?;
+    Ok(imported.workloads)
+}
+
+/// The fault plan in the file at `path`, in the order of time.
+fn plan_in(scenario: &Scenario, path: &std::path::Path) -> Result<FaultPlan> {
+    let mut plan: FaultPlan = read_document(&scenario.resolve_path(path))
+        .map_err(|why| SimError::scenario("faults.plan", why))?;
+    plan.sort();
+    Ok(plan)
+}
+
+/// `scenario` with nothing left to look up: see
+/// [`Scenario::resolved`].
+pub(crate) fn resolve(scenario: &Scenario) -> Result<Scenario> {
+    scenario.validate()?;
+    let site = Site::of(scenario)?;
+    let mut resolved = scenario.clone();
+    if matches!(scenario.cluster, ClusterSource::File(_)) {
+        resolved.cluster = ClusterSource::Inline(site.spec.clone());
+    }
+    resolved.policy = PolicySource::Inline(Box::new(site.policy.clone()));
+    resolved.policy_overrides = None;
+    if matches!(scenario.workloads, WorkloadSource::Trace { .. }) {
+        let origin = VirtualClock::default().origin();
+        let mut rng = GenConfig::new(scenario.seed).rng("trace");
+        let listed = imported(
+            scenario,
+            &site.topology,
+            &site.tenancy,
+            &site.model,
+            site.gpus,
+            origin,
+            &mut rng,
+        )?;
+        // As a run takes them: in the order of the trace, none before
+        // the one ahead of it, and none after the horizon.
+        let mut latest = 0;
+        let mut explicit = Vec::with_capacity(listed.len());
+        for mut timed in listed {
+            latest = timed.at_ms.max(latest);
+            if scenario.stop.at_horizon && latest > scenario.horizon_ms {
+                break;
+            }
+            timed.at_ms = latest;
+            explicit.push(timed);
+        }
+        resolved.workloads = WorkloadSource::Explicit(explicit);
+    }
+    if let FaultSource::Plan(path) = &scenario.faults {
+        resolved.faults = FaultSource::Inline(plan_in(scenario, path)?);
+    }
+    resolved.detach();
+    resolved.validate()?;
+    Ok(resolved)
+}
+
+impl World {
+    // -- Building ------------------------------------------------------
+
+    /// The world of `scenario`, at the start of its run: the cluster
+    /// bootstrapped, the background jobs on it, and the first events
+    /// scheduled — the first arrival, every fault, the first sample,
+    /// the engine's first wake-up, and the end.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Scenario`] if the scenario does not
+    /// [validate](Scenario::validate), or names a cluster, a trace or
+    /// a fault plan that cannot be read; [`SimError::Runtime`] if the
+    /// scheduler cannot be started on it; [`SimError::Testkit`] if a
+    /// generator refuses what the scenario asks of it.
+    pub fn build(scenario: Scenario) -> Result<Self> {
+        scenario.validate()?;
+        let seed = scenario.seed;
+        let gen = GenConfig::new(seed);
+        let Site {
+            spec,
+            topology,
+            model,
+            gpus,
+            tenancy,
+            policy,
+        } = Site::of(&scenario)?;
 
         // The scheduler, on the world's clock.
         let clock = VirtualClock::default();
@@ -416,36 +550,18 @@ impl World {
                         .map_err(|error| error.at("workloads.synthetic"))?;
                 Arrivals::Generated(Box::new(generator.with_count(*count)))
             }
-            WorkloadSource::Trace {
-                path,
-                format,
-                time_scale_bp,
-                limit,
-            } => {
-                let domain = largest_nvlink_domain(&topology);
-                let tenancy_ctx = TenancyCtx::new(
-                    tenancy.tenants.clone(),
-                    tenancy.queues.clone(),
-                    tenancy.classes.clone(),
-                    BTreeSet::from([model.clone()]),
+            WorkloadSource::Trace { .. } => Arrivals::Listed(
+                imported(
+                    &scenario,
+                    &topology,
+                    &tenancy,
+                    &model,
                     gpus,
-                    domain,
-                )?;
-                let options = ImportOptions {
-                    time_scale_bp: *time_scale_bp,
-                    limit: *limit,
                     origin,
-                };
-                let imported = import_file(
-                    scenario.resolve_path(path),
-                    format,
-                    &options,
-                    &tenancy_ctx,
-                    domain,
                     &mut rngs.trace,
-                )?;
-                Arrivals::Listed(imported.workloads.into())
-            }
+                )?
+                .into(),
+            ),
             WorkloadSource::Explicit(listed) => {
                 let mut listed = listed.clone();
                 listed.sort_by_key(|timed| timed.at_ms);
@@ -492,9 +608,12 @@ impl World {
                 generate_plan(model, &topology, scenario.horizon_ms, &mut rngs.faults),
                 model.repair_after_ms,
             ),
-            FaultSource::Plan(path) => {
-                let mut plan: FaultPlan = read_document(&scenario.resolve_path(path))
-                    .map_err(|why| SimError::scenario("faults.plan", why))?;
+            FaultSource::Plan(path) => (
+                plan_in(&scenario, path)?,
+                FaultModel::default().repair_after_ms,
+            ),
+            FaultSource::Inline(plan) => {
+                let mut plan = plan.clone();
                 plan.sort();
                 (plan, FaultModel::default().repair_after_ms)
             }
@@ -532,6 +651,8 @@ impl World {
             in_flight: Vec::new(),
             maybe_over: BTreeSet::new(),
             over: false,
+            lazy: false,
+            reports: None,
             scenario,
         };
         world.preload_background()?;
@@ -666,6 +787,88 @@ impl World {
     }
 
     // -- Looking at it -------------------------------------------------
+
+    /// Whether the engine passes over the cycles that have nothing to
+    /// decide, and from now on does or does not.
+    ///
+    /// On a quiet cluster most cycles start because the interval has
+    /// passed, find nothing waiting and nothing due, and write their
+    /// own number. With `lazy` set, when the engine wakes and nothing
+    /// has happened since its last step — no signal waits, the store
+    /// is as the engine last saw it — the world asks the engine whether
+    /// a cycle on the timer could decide anything
+    /// ([`has_time_dependent_work`](topsched_runtime::engine::EngineCore::has_time_dependent_work):
+    /// a workload that waits, a reservation, a deadline that has come),
+    /// and if not, steps it
+    /// [lazily](topsched_runtime::engine::EngineCore::step_lazily): the
+    /// lease is kept and the timer runs on, and the cycle is not run.
+    ///
+    /// Every cycle that does run starts when it would have and decides
+    /// on the same cluster, so the run comes to the same: the same
+    /// workloads on the same GPUs at the same times, the same metrics.
+    /// What differs is what follows from how many cycles there were:
+    /// the numbers of the cycles, which the IDs of allocations end in,
+    /// the revisions of the store, and the counts of steps and cycles.
+    /// A policy with `tie_shuffle` draws the order of equal workloads
+    /// from the cycle's number; under such a policy nothing is passed
+    /// over, whatever is set here.
+    ///
+    /// Not set in a world as it is built. A
+    /// [`Runner`](crate::runner::Runner) sets it.
+    pub fn set_lazy(&mut self, lazy: bool) {
+        self.lazy = lazy && !self.policy.tie_shuffle;
+    }
+
+    /// Whether the engine passes over cycles with nothing to decide.
+    #[must_use]
+    pub fn is_lazy(&self) -> bool {
+        self.lazy
+    }
+
+    /// Keeps the reports of the engine's steps from now on, or no
+    /// longer: see [`take_step_reports`](Self::take_step_reports).
+    pub fn keep_step_reports(&mut self, keep: bool) {
+        self.reports = keep.then(Vec::new);
+    }
+
+    /// The reports of the engine's steps since they were last taken,
+    /// if they are [kept](Self::keep_step_reports).
+    pub fn take_step_reports(&mut self) -> Vec<StepReport> {
+        self.reports.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Whether every workload has arrived and is over: none is still
+    /// to come, and none waits or runs.
+    #[must_use]
+    pub fn all_done(&self) -> bool {
+        self.incoming.is_empty() && self.meta.values().all(|meta| meta.finished_ms.is_some())
+    }
+
+    /// Ends the run now, before its end has come: every job and every
+    /// count is brought up to the time on the clock, and nothing more
+    /// happens.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Runtime`] if a job cannot be brought up to now.
+    pub fn end(&mut self) -> Result<()> {
+        if self.over {
+            return Ok(());
+        }
+        self.finish()
+    }
+
+    /// Carries out a fault that is in no plan, now: for trying what a
+    /// failure at a moment of one's choosing does. It is taken down in
+    /// the event log, as a note `injected`.
+    ///
+    /// # Errors
+    ///
+    /// As the [injector](injector::inject).
+    pub fn inject(&mut self, event: &FaultEvent) -> Result<()> {
+        self.note("injected", format!("{event:?}"));
+        injector::inject(self, event)
+    }
 
     /// The time of the run, in milliseconds from its start.
     #[must_use]
@@ -857,7 +1060,7 @@ impl World {
 
     /// Takes what the scheduler has logged into the world's log, and
     /// counts its decisions.
-    fn absorb_log(&mut self) {
+    pub(crate) fn absorb_log(&mut self) {
         let log = self.runtime.take_log();
         for entry in log.entries() {
             if let Event::Decision(record) = &entry.event {
@@ -1181,10 +1384,21 @@ impl World {
 
     fn on_engine_wake(&mut self, now: u64) -> Result<()> {
         self.wake = None;
-        for _ in 0..MAX_SYNC_STEPS {
+        for round in 0..MAX_SYNC_STEPS {
             self.flush_signals();
-            let report = self.runtime.step().map_err(runtime_error)?;
+            let report = if round == 0 && self.nothing_happened() {
+                let before = self.runtime.engine().cycles_passed_over();
+                let report = self.runtime.step_lazily().map_err(runtime_error)?;
+                self.counters.cycles_passed_over +=
+                    self.runtime.engine().cycles_passed_over() - before;
+                report
+            } else {
+                self.runtime.step().map_err(runtime_error)?
+            };
             self.counters.engine_steps += 1;
+            if let Some(reports) = &mut self.reports {
+                reports.push(report.clone());
+            }
             if report.ran_cycle {
                 self.metrics.counters.cycles += 1;
                 if self.runtime.engine().inbox().is_empty() {
@@ -1204,6 +1418,20 @@ impl World {
             .saturating_sub(self.clock.origin().as_millis());
         // Never in the millisecond that was just dealt with.
         self.request_wake(at.max(now + 1))
+    }
+
+    /// Whether the engine may be stepped lazily: the world is
+    /// [lazy](Self::set_lazy), nothing has happened since the engine's
+    /// last step, and the engine says a cycle on the timer could
+    /// decide nothing.
+    fn nothing_happened(&self) -> bool {
+        if !self.lazy || !self.unsent.is_empty() {
+            return false;
+        }
+        let engine = self.runtime.engine();
+        engine.inbox().is_empty()
+            && self.runtime.store().current_revision() <= engine.mirror().revision
+            && !engine.has_time_dependent_work(self.clock.now())
     }
 
     /// Reacts to what the engine's view shows since the world last

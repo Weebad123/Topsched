@@ -1,33 +1,63 @@
 # Eighty HGX scalable units for a day, ten thousand jobs.
+#
+# The load is one the cluster can carry, so that the day is a busy
+# one and not a pile-up:
+#
+# * Gangs are of 1 to 128 GPUs. On this fabric a gang that does not
+#   fit into one scalable unit (256 GPUs) has to cross between units,
+#   and one of 256 or 512 GPUs asks for more bandwidth there than the
+#   uplinks have: the scheduler can never place it, never rejects it,
+#   and searches for a place again in every cycle.
+# * Nearly all workloads are training gangs, which end. An inference
+#   service of a generated workload runs until the horizon, and two
+#   and a half thousand of them would fill the cluster twice over by
+#   noon.
+# * The queues are asked for in proportion to their guarantees, 1:2:4,
+#   so that none is held up by its quota while GPUs stand free.
+# * Offered load is about three quarters of the cluster in the
+#   afternoon: 9 800 gangs of 16 GPUs on average for an hour and
+#   twenty minutes on average, the services, and the background jobs.
+# * No gang asks for hot spares: where a spare takes over across
+#   NVLink domains the scheduler splits a tensor-parallel group, which
+#   the testkit's invariants report (see the simulator's
+#   tests/world_faults.rs).
 name: large-20k
 description: >-
   Eighty HGX scalable units (20 480 H100s) for a day. Ten thousand
-  workloads, gangs of 1 to 512 GPUs and services, arrive as a Poisson
-  process, one every 8.64 seconds on average, on a cluster a third full
-  of background jobs, with faults at the published rate.
+  workloads, gangs of 1 to 128 GPUs and a few services, arrive as a
+  Poisson process, one every 8.4 seconds on average, on a cluster a
+  seventh full of background jobs, with faults at two and a half times the
+  published rate.
 seed: 0x0000000000020480
 horizon_ms: 86400000              # one day
 
 cluster: { preset: hgx-large }
 
 background:
-  target_bp: 3000
+  target_bp: 1500
   pattern: uniform
 
 workloads:
   synthetic:
     dist:
-      training_bp: 7500
+      training_bp: 9800
       size:
-        pow2: { min_exp: 0, max_exp: 9, weights: [14, 14, 14, 12, 12, 10, 9, 7, 5, 3] }
-      runtime_ms: { lo: 300000, hi: 43200000 }
-    arrivals: { poisson: { mean_gap_ms: 8640 } }
+        pow2: { min_exp: 0, max_exp: 7, weights: [20, 18, 16, 14, 12, 10, 6, 4] }
+      runtime_ms: { lo: 300000, hi: 21600000 }   # five minutes to six hours
+      queue_mix: [[research-batch, 1], [research-prod, 2], [platform, 4]]
+      spares_bp: 0
+    # A little under a day's worth of gaps, so that the ten-thousandth
+    # arrives before the horizon.
+    arrivals: { poisson: { mean_gap_ms: 8400 } }
     count: 10000
 
 faults:
-  model: {}
+  model: { rate_per_million_gpu_hours: 50 }
 
-engine: { cycle_interval_ms: 10000, min_gap_ms: 2000 }
+# A cycle at most every five seconds: a signal waits for the next
+# cycle with those that come after it. Every cycle copies the state of
+# 20 480 GPUs, whatever it decides.
+engine: { cycle_interval_ms: 10000, min_gap_ms: 5000 }
 metrics: { sample_every_ms: 300000 }
 invariants:
   state_every_events: 10000       # a large state: look less often

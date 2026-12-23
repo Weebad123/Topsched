@@ -786,3 +786,57 @@ fn notices_are_kept_for_a_caller_that_is_its_own_agent() {
     assert_eq!(notices.len(), runtime.log().notices().count());
     assert!(runtime.take_notices().is_empty());
 }
+
+#[test]
+fn a_runtime_stepped_lazily_passes_over_the_cycles_with_nothing_to_decide() {
+    let (mut runtime, mut factory) = runtime(None);
+    // The first step takes the lead and runs the first cycle.
+    assert!(runtime.step_lazily().unwrap().ran_cycle);
+    // When a step next has something to do is the engine's to say, as
+    // of the time on the clock.
+    assert_eq!(
+        runtime.next_wakeup(),
+        runtime.engine().next_wakeup(runtime.now())
+    );
+    assert!(runtime.next_wakeup() > runtime.now());
+
+    // Ten seconds of nothing, a step every 200 ms: each is counted,
+    // none runs a cycle, and nothing is written or taken down.
+    let steps = runtime.steps();
+    let revision = runtime.store().current_revision();
+    let logged = runtime.log().len();
+    for _ in 0..50 {
+        runtime.advance(200);
+        let report = runtime.step_lazily().unwrap();
+        assert!(report.leader && !report.ran_cycle);
+    }
+    assert_eq!(runtime.steps(), steps + 50);
+    assert_eq!(runtime.store().current_revision(), revision);
+    assert_eq!(runtime.log().len(), logged);
+    // A cycle a second was due, and passed over.
+    assert_eq!(runtime.engine().cycles_passed_over(), 10);
+    assert!(!runtime.engine().has_time_dependent_work(runtime.now()));
+
+    // A plain step runs the cycle that is due, whatever it finds.
+    runtime.advance(1_000);
+    let report = runtime.step().unwrap();
+    assert!(report.ran_cycle);
+    assert_eq!(report.reason, Some(TriggerReason::Timer));
+    assert_eq!(runtime.engine().cycles_passed_over(), 10);
+
+    // Something to decide is decided, lazily or not: a workload is
+    // handed in, and the next lazy step places it.
+    let gang = factory.training(8, 8, 1, Some(ms(60_000))).unwrap();
+    let id = gang.id().clone();
+    runtime.submit(gang).unwrap();
+    runtime.advance(200);
+    let report = runtime.step_lazily().unwrap();
+    assert!(report.ran_cycle);
+    assert_eq!(report.reason, Some(TriggerReason::Change));
+    assert_eq!(report.units_committed, 1);
+    runtime.advance(200);
+    runtime.step_lazily().unwrap();
+    assert!(runtime.allocation_of(&id).is_some());
+    assert!(runtime.decided(&id, DecisionKind::Placed));
+    assert_eq!(runtime.engine().cycles_passed_over(), 10);
+}

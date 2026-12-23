@@ -155,6 +155,10 @@ pub use topsched_store as store;
 
 pub mod prelude;
 
+/// The version of the runtime layer: the version of this crate, which
+/// every member crate shares through the workspace.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(feature = "client")]
 pub mod client;
 

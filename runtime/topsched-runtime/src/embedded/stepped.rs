@@ -730,6 +730,32 @@ impl SteppedRuntime {
     /// As [`EngineCore::step`]. The step is counted, and what it did
     /// before it failed is in the log.
     pub fn step(&mut self) -> Result<StepReport> {
+        self.step_with(false)
+    }
+
+    /// As [`step`](Self::step), with the engine stepped
+    /// [lazily](EngineCore::step_lazily): a cycle that would start on
+    /// the timer alone and has nothing to decide is passed over. For a
+    /// caller that steps through a long, quiet time and has asked the
+    /// engine that nothing is due:
+    /// [`has_time_dependent_work`](EngineCore::has_time_dependent_work).
+    ///
+    /// # Errors
+    ///
+    /// As [`step`](Self::step).
+    pub fn step_lazily(&mut self) -> Result<StepReport> {
+        self.step_with(true)
+    }
+
+    /// The earliest time, at or after the time on the clock, at which
+    /// a step has something to do if nothing else happens until then:
+    /// [`EngineCore::next_wakeup`], as of now.
+    #[must_use]
+    pub fn next_wakeup(&self) -> Timestamp {
+        self.engine.next_wakeup(self.clock.now())
+    }
+
+    fn step_with(&mut self, lazily: bool) -> Result<StepReport> {
         self.steps += 1;
         let now = self.clock.now();
 
@@ -751,7 +777,11 @@ impl SteppedRuntime {
         }
 
         // 2. The engine.
-        let stepped = self.engine.step(now);
+        let stepped = if lazily {
+            self.engine.step_lazily(now)
+        } else {
+            self.engine.step(now)
+        };
 
         // 3. What it did.
         self.take_down_units(now);
