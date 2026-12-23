@@ -280,6 +280,10 @@ impl<'a> SimReport<'a> {
             ("JCT p99".into(), seconds(summary.completion_ms.p99)),
             ("Mean slowdown".into(), percent(summary.mean_slowdown_bp)),
             (
+                "Mean switch hops per placement".into(),
+                fixed(summary.mean_hops_milli, 3),
+            ),
+            (
                 "Fragmentation, groups of 8 (mean of samples)".into(),
                 percent(frag_8),
             ),

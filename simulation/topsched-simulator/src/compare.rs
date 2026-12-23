@@ -54,6 +54,7 @@
 //! | `jct_p50_ms`, `jct_p99_ms` | lower |
 //! | `mean_slowdown_bp` | lower |
 //! | `fragmentation_bp_8`, `fragmentation_bp_72`: the mean over the samples | lower |
+//! | `mean_hops_milli`: the switch hops of a placement, in thousandths, on average | lower |
 //! | `lost_gpu_hours_milli`: all causes together | lower |
 //! | `fairness_bp`, `inference_availability_bp` | higher |
 //! | `completed` | higher |
@@ -227,6 +228,9 @@ pub enum Unit {
     MilliGpuHours,
     /// A count.
     Count,
+    /// Thousandths of a unit that has no name of its own, such as a
+    /// switch hop: printed with three decimals.
+    Thousandths,
 }
 
 impl Unit {
@@ -238,17 +242,22 @@ impl Unit {
             Self::Millis => (3, " s", " s"),
             Self::MilliGpuHours => (3, " GPU-h", " GPU-h"),
             Self::Count => (0, "", ""),
+            Self::Thousandths => (3, "", ""),
         }
     }
 
-    /// A value of the metric.
-    fn value(self, value: i64) -> String {
+    /// A value of the metric, as a decimal number with its unit:
+    /// `7123` basis points is `71.23 %`.
+    #[must_use]
+    pub fn value(self, value: i64) -> String {
         let (decimals, suffix, _) = self.form();
         format!("{}{suffix}", signed(i128::from(value), decimals, false))
     }
 
-    /// A difference of two values, with its sign.
-    fn difference(self, value: i64) -> String {
+    /// A difference of two values, with its sign: `-250` basis
+    /// points is `-2.50 pp`.
+    #[must_use]
+    pub fn difference(self, value: i64) -> String {
         let (decimals, _, suffix) = self.form();
         format!("{}{suffix}", signed(i128::from(value), decimals, true))
     }
@@ -273,7 +282,23 @@ fn signed(value: i128, decimals: u32, plus: bool) -> String {
     format!("{sign}{}", fixed(size, decimals))
 }
 
-/// Whether more of the metric `name` is better, and its unit.
+/// Whether more of the metric `name` is better, and its unit: see the
+/// [module documentation](self#what-is-compared). A metric of a class,
+/// `wait_p99_ms.high`, is of the kind of its stem, `wait_p99_ms`; a
+/// name that is none of those is taken as a time, lower better.
+///
+/// ```
+/// use topsched_simulator::compare::{metric_kind, Unit};
+///
+/// assert_eq!(metric_kind("utilisation_bp"), (true, Unit::BasisPoints));
+/// assert_eq!(metric_kind("wait_p99_ms.high"), (false, Unit::Millis));
+/// assert_eq!(metric_kind("mean_hops_milli"), (false, Unit::Thousandths));
+/// ```
+#[must_use]
+pub fn metric_kind(name: &str) -> (bool, Unit) {
+    kind_of(name)
+}
+
 fn kind_of(name: &str) -> (bool, Unit) {
     let stem = name.split('.').next().unwrap_or(name);
     match stem {
@@ -285,6 +310,7 @@ fn kind_of(name: &str) -> (bool, Unit) {
             (false, Unit::BasisPoints)
         }
         "lost_gpu_hours_milli" => (false, Unit::MilliGpuHours),
+        "mean_hops_milli" => (false, Unit::Thousandths),
         _ => (false, Unit::Millis),
     }
 }
@@ -314,6 +340,9 @@ pub fn metrics_of(result: &SimResult) -> BTreeMap<String, i64> {
         put("jct_p50_ms", to_i64(summary.completion_ms.p50));
         put("jct_p99_ms", to_i64(summary.completion_ms.p99));
         put("mean_slowdown_bp", to_i64(summary.mean_slowdown_bp));
+    }
+    if summary.counters.placements > 0 {
+        put("mean_hops_milli", to_i64(summary.mean_hops_milli));
     }
     if !result.series.is_empty() {
         let samples = result.series.len() as u64;
@@ -1185,6 +1214,7 @@ mod tests {
             ("fragmentation_bp_8", false, Unit::BasisPoints),
             ("fragmentation_bp_72", false, Unit::BasisPoints),
             ("lost_gpu_hours_milli", false, Unit::MilliGpuHours),
+            ("mean_hops_milli", false, Unit::Thousandths),
             ("jct_p50_ms", false, Unit::Millis),
             ("jct_p99_ms", false, Unit::Millis),
             ("wait_p50_ms.normal", false, Unit::Millis),

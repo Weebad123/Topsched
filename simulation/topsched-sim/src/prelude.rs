@@ -38,8 +38,14 @@
 //!   [minimises](minimise) what fails;
 //! * to **compare**: [`Comparison`] and its [`ComparisonReport`], and
 //!   [`Golden`] files;
-//! * to **study**: the names this crate will define itself, as each
-//!   lands — see [below](self#still-to-come).
+//! * to **run many**: the [`Catalog`] of scenarios, with its [`Tag`]s
+//!   and the [`Overrides`] a scenario is loaded with, a
+//!   [`CatalogEntry`] of it, a [`Suite`] of [entries](SuiteEntry),
+//!   [`run_suite`] and its [`SuiteResult`];
+//! * to **gate** a change: the [`Baseline`], the [`Gate`] with its
+//!   [`MetricSpec`]s and their [`Tolerance`]s, and the [`GateReport`];
+//! * to **study**: the names of the sweeps and the capacity studies,
+//!   as they land — see [below](self#still-to-come).
 //!
 //! What is left out is one path away, in [`testkit`](crate::testkit),
 //! [`simulator`](crate::simulator) and [`runtime`](crate::runtime):
@@ -72,10 +78,12 @@
 //!
 //! # Still to come
 //!
-//! The names this crate defines are added as their modules land:
-//! `Catalog`, `Suite`, `SuiteResult`, `Baseline`, `Gate` and
-//! `GateReport`; and, with the feature `studies`, `Sweep`, `Grid`,
-//! `SweepReport`, `CapacityStudy`, `Slo` and `CapacityReport`.
+//! This crate's own names are added as their modules land. Those of
+//! the catalog, the suites and the gate — `Catalog`, `Suite`,
+//! `SuiteResult`, `Baseline`, `Gate`, `GateReport` and the rest — are
+//! here; those of the studies, with the feature `studies` — `Sweep`,
+//! `Grid`, `SweepReport`, `CapacityStudy`, `Slo` and `CapacityReport`
+//! — are to come.
 
 // The runtime layer and the scheduling core: IDs, times, workloads,
 // queues, decisions, policies, the store and the engine. The one glob:
@@ -114,6 +122,10 @@ pub use topsched_simulator::report::SimReport;
 pub use topsched_simulator::runner::{Observer, Runner, SimResult};
 pub use topsched_simulator::SimError;
 
-// This crate's own names go here as their modules land: the catalog,
-// the suites and the baselines; and, behind `studies`, the sweeps and
-// the capacity studies.
+// This crate: the catalog, the suites and the regression gate.
+pub use crate::baseline::{Baseline, Gate, GateReport, MetricSpec, Tolerance};
+pub use crate::catalog::{Catalog, CatalogEntry, Overrides, Tag};
+pub use crate::suites::{run_suite, Suite, SuiteEntry, SuiteResult};
+
+// Behind `studies`, as their modules land: the sweeps and the capacity
+// studies.

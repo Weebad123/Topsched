@@ -648,6 +648,9 @@ pub struct Summary {
     /// The mean of the slowdowns of the workloads that completed, in
     /// basis points; 0 if none did.
     pub mean_slowdown_bp: u64,
+    /// The mean of the switch hops of every placement, as the placer
+    /// scored them, in thousandths of a hop; 0 if nothing was placed.
+    pub mean_hops_milli: u64,
     /// GPU time lost, by cause, in thousandths of a GPU-hour.
     pub lost_gpu_hours_milli: BTreeMap<String, u64>,
     /// Jain's index of fairness over the queues, in basis points:
@@ -996,6 +999,7 @@ impl Metrics {
                 .collect(),
             completion_ms: Quantiles::of(&self.completion_ms),
             mean_slowdown_bp: self.slowdown_bp.mean().unwrap_or(0),
+            mean_hops_milli: self.placement_hops_milli.mean().unwrap_or(0),
             lost_gpu_hours_milli: self
                 .lost_gpu_ms
                 .iter()

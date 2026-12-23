@@ -97,6 +97,20 @@ surface! { named, unshadowed:
     Runner,
     SimResult,
     SimError,
+    // This crate: the catalog, the suites and the gate.
+    Baseline,
+    Gate,
+    GateReport,
+    MetricSpec,
+    Tolerance,
+    Catalog,
+    CatalogEntry,
+    Overrides,
+    Tag,
+    run_suite,
+    Suite,
+    SuiteEntry,
+    SuiteResult,
 }
 
 // The items behind `studies`. None yet: the sweeps and the capacity
@@ -399,7 +413,7 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
             "no {name} in the prelude"
         );
     }
-    assert_eq!(always.len(), 37);
+    assert_eq!(always.len(), 50);
 
     // Each comes from where it is defined: a member crate or the
     // runtime, never by way of another prelude.
@@ -425,7 +439,8 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
             export.from
         );
     }
-    // The names still to come are not there before their modules are.
+    // The names of the catalog, the suites and the gate have landed:
+    // in the prelude, from their modules.
     for name in [
         "Catalog",
         "Suite",
@@ -433,6 +448,16 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
         "Baseline",
         "Gate",
         "GateReport",
+    ] {
+        assert!(always.iter().any(|listed| listed == name), "no {name}");
+        assert!(
+            source("src/prelude.rs").contains(&format!("`{name}`")),
+            "{name}"
+        );
+    }
+    // Those of the studies are still to come: not there while their
+    // modules are empty, and the prelude's documentation says so.
+    for name in [
         "Sweep",
         "Grid",
         "SweepReport",
@@ -441,14 +466,13 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
         "CapacityReport",
     ] {
         let there = always.iter().chain(&studies).any(|listed| listed == name);
-        let module_is_empty = ["catalog", "suites", "baseline", "sweep", "capacity"]
+        let empty = ["sweep", "capacity"]
             .iter()
             .all(|module| code(&source(&format!("src/{module}.rs"))).trim().is_empty());
         assert!(
-            !(there && module_is_empty),
+            !(there && empty),
             "{name} is listed, and no module defines it"
         );
-        // The prelude's documentation says they are to come.
         assert!(
             source("src/prelude.rs").contains(&format!("`{name}`")),
             "{name}"
@@ -691,8 +715,9 @@ fn the_facade_contains_no_logic() {
             );
         }
     }
-    // The modules still to come are declared, and empty but for their
-    // documentation.
+    // The modules are declared, the studies behind their feature; each
+    // begins with its documentation, and those still to come are
+    // empty but for it.
     let lib = code(&source("src/lib.rs"));
     for (module, studies) in [
         ("catalog", false),
@@ -711,6 +736,9 @@ fn the_facade_contains_no_logic() {
         assert_eq!(gated, studies, "{module}");
         let file = source(&format!("src/{module}.rs"));
         assert!(file.starts_with("//! "), "{module} has no doc comment");
+        if studies {
+            assert!(code(&file).trim().is_empty(), "{module} is still to come");
+        }
     }
     assert!(lib.contains("pub mod prelude;"));
 }

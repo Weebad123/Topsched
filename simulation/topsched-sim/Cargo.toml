@@ -15,6 +15,12 @@ topsched-simulator = { path = "../topsched-simulator" }
 # its prelude, and the cluster presets and the standard tenancy a
 # scenario names.
 topsched-runtime = { path = "../../runtime/topsched-runtime", default-features = false, features = ["testing"] }
+# Suites, results and baselines are written and read: suites in TOML,
+# results and baselines in canonical JSON.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+toml = "1"
 
 [features]
 default = ["studies"]
