@@ -1,0 +1,79 @@
+graph topology {
+  graph [fontname="Helvetica", fontsize=11, compound=true];
+  node [fontname="Helvetica", fontsize=11, shape=box];
+  edge [fontname="Helvetica", fontsize=11];
+  sw2 [label="spine 2\nplane 0"];
+  sw3 [label="spine 3\nplane 0"];
+  subgraph cluster_d1 {
+    label="z0";
+    sw0 [label="leaf 0\nplane 0"];
+    subgraph cluster_d2 {
+      label="nvl0";
+      subgraph cluster_n0 {
+        label="n0";
+        gpus0 [label="node 0\n4x h100-sxm"];
+        nic0 [label="nic 0\nrail 0 plane 0", shape=ellipse];
+        nic1 [label="nic 1\nrail 1 plane 0", shape=ellipse];
+        nic2 [label="nic 2\nrail 2 plane 0", shape=ellipse];
+        nic3 [label="nic 3\nrail 3 plane 0", shape=ellipse];
+      }
+    }
+    subgraph cluster_d5 {
+      label="nvl1";
+      subgraph cluster_n1 {
+        label="n1";
+        gpus1 [label="node 1\n4x h100-sxm"];
+        nic4 [label="nic 4\nrail 0 plane 0", shape=ellipse];
+        nic5 [label="nic 5\nrail 1 plane 0", shape=ellipse];
+        nic6 [label="nic 6\nrail 2 plane 0", shape=ellipse];
+        nic7 [label="nic 7\nrail 3 plane 0", shape=ellipse];
+      }
+    }
+  }
+  subgraph cluster_d8 {
+    label="z1";
+    sw1 [label="leaf 1\nplane 0"];
+    subgraph cluster_d9 {
+      label="nvl2";
+      subgraph cluster_n2 {
+        label="n2";
+        gpus2 [label="node 2\n4x h100-sxm"];
+        nic8 [label="nic 8\nrail 0 plane 0", shape=ellipse];
+        nic9 [label="nic 9\nrail 1 plane 0", shape=ellipse];
+        nic10 [label="nic 10\nrail 2 plane 0", shape=ellipse];
+        nic11 [label="nic 11\nrail 3 plane 0", shape=ellipse];
+      }
+    }
+    subgraph cluster_d12 {
+      label="nvl3";
+      subgraph cluster_n3 {
+        label="n3";
+        gpus3 [label="node 3\n4x h100-sxm"];
+        nic12 [label="nic 12\nrail 0 plane 0", shape=ellipse];
+        nic13 [label="nic 13\nrail 1 plane 0", shape=ellipse];
+        nic14 [label="nic 14\nrail 2 plane 0", shape=ellipse];
+        nic15 [label="nic 15\nrail 3 plane 0", shape=ellipse];
+      }
+    }
+  }
+  sw2 -- sw0 [label="400G 2:1"];
+  sw2 -- sw1 [label="400G 2:1"];
+  sw3 -- sw0 [label="400G 2:1"];
+  sw3 -- sw1 [label="400G 2:1"];
+  sw0 -- nic0 [label="400G"];
+  sw0 -- nic1 [label="400G"];
+  sw0 -- nic2 [label="400G"];
+  sw0 -- nic3 [label="400G"];
+  sw0 -- nic4 [label="400G"];
+  sw0 -- nic5 [label="400G"];
+  sw0 -- nic6 [label="400G"];
+  sw0 -- nic7 [label="400G"];
+  sw1 -- nic8 [label="400G"];
+  sw1 -- nic9 [label="400G"];
+  sw1 -- nic10 [label="400G"];
+  sw1 -- nic11 [label="400G"];
+  sw1 -- nic12 [label="400G"];
+  sw1 -- nic13 [label="400G"];
+  sw1 -- nic14 [label="400G"];
+  sw1 -- nic15 [label="400G"];
+}

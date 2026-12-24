@@ -72,7 +72,7 @@ pub use self::frame::{
     CellChange, CellState, DomainAggregate, DomainDetail, EventKind, EventRow, EventsDiff, Frame,
     FrameDiff, FrameInput, GpuDetail, GpuHealth, JobSlots, PendingRow, QueueRow, ReservationInfo,
     RowsDiff, StateCounts, SummaryRow, WorkloadDetail, WorkloadPresence, MAX_RECENT_EVENTS,
-    MAX_SLOTS, OTHER_SLOT,
+    MAX_SLOTS, OTHER_SLOT, REPORTED_FRAGMENTATION_GROUP, REPORTED_FRAGMENTATION_LEVEL,
 };
 pub use self::history::{History, DEFAULT_CAP_BYTES, DEFAULT_KEYFRAME_EVERY};
 pub use self::layout::{

@@ -1,0 +1,4 @@
+su0                  |██ ▁▄█▁▁|
+su1                  |   █▂▃|
+su2 <spare & "cold"> |▅▆▇▁|
+scale: ' ' = 0; '▁▂▃▄▅▆▇█' = up to 72, in eighths

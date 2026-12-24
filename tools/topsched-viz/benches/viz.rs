@@ -14,6 +14,15 @@
 //!   count, and how much of the day it kept under its cap;
 //! * `history/get`: [`History::get`], at 500 moments of the day.
 //!
+//! * `export/dot_domains`: the cluster as Graphviz DOT at the Domains
+//!   level, with one job picked out, and its size;
+//! * `export/occupancy_text`: the occupancy of every NVLink domain as
+//!   a text heatmap;
+//! * `export/placement_svg`: one job on its block as SVG, and its
+//!   size;
+//! * `export/frame_json`: the Cluster zoom of the frame as canonical
+//!   JSON.
+//!
 //! The second group builds every frame of the day, which takes a few
 //! minutes. Run any other way (`cargo test --benches`), the benchmark
 //! goes through the same code on a small cluster for two virtual
@@ -28,7 +37,11 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use topsched_testkit::{Rng, Seed};
-use topsched_viz::model::{Frame, History, JobSlots, Layout};
+use topsched_viz::export::dot::{topology_dot, DotLevel, DotOpts};
+use topsched_viz::export::heatmap::occupancy_grid;
+use topsched_viz::export::json::{canonical, frame_json};
+use topsched_viz::export::svg::placement_svg;
+use topsched_viz::model::{Frame, History, JobSlots, Layout, Zoom};
 
 /// Runs `routine` `runs` times and prints the fastest, the median and
 /// the slowest.
@@ -79,6 +92,34 @@ fn main() {
         counts.occupied() as usize,
         topology.gpu_count() * 7 / 10 / 4 * 4,
         "70 % of the GPUs are held"
+    );
+
+    // Group 3: the exports, of the state the first group built. (Run
+    // before the day of the second group, which takes minutes.)
+    let job = input
+        .allocations
+        .values()
+        .next()
+        .expect("the cluster has allocations");
+    let opts = DotOpts::at(DotLevel::Domains).highlighting(job);
+    let exports = runs.min(20);
+    measure("export/dot_domains", exports, || {
+        topology_dot(&topology, &opts).expect("the Domains level has no limit")
+    });
+    measure("export/occupancy_text", exports, || {
+        occupancy_grid(&layout, &frame).to_text()
+    });
+    measure("export/placement_svg", exports, || {
+        placement_svg(&layout, &frame, job)
+    });
+    measure("export/frame_json", exports, || {
+        canonical(&frame_json(&layout, &frame, Zoom::Cluster))
+    });
+    println!(
+        "{:<24} Domains-level DOT {} bytes; placement SVG {} bytes",
+        "export/size",
+        topology_dot(&topology, &opts).map_or(0, |dot| dot.len()),
+        placement_svg(&layout, &frame, job).len(),
     );
 
     // Group 2: the history of a day.

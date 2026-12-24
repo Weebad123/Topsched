@@ -1,0 +1,39 @@
+graph topology {
+  graph [fontname="Helvetica", fontsize=11, compound=true];
+  node [fontname="Helvetica", fontsize=11, shape=box];
+  edge [fontname="Helvetica", fontsize=11];
+  sw2 [label="spine 2\nplane 0"];
+  sw3 [label="spine 3\nplane 0"];
+  subgraph cluster_d1 {
+    label="z0";
+    sw0 [label="leaf 0\nplane 0"];
+    subgraph cluster_d2 {
+      label="nvl0";
+      nvl2 [label="nvl0\n4x h100-sxm\n[across: 3 GPUs]", fillcolor="#56B4E9", style="filled"];
+    }
+    subgraph cluster_d5 {
+      label="nvl1";
+      nvl5 [label="nvl1\n4x h100-sxm\n1 degraded\n1 excluded", style="dashed"];
+    }
+  }
+  subgraph cluster_d8 {
+    label="z1";
+    sw1 [label="leaf 1\nplane 0"];
+    subgraph cluster_d9 {
+      label="nvl2";
+      nvl9 [label="nvl2\n4x h100-sxm\n[across: 2 GPUs]", fillcolor="#56B4E9", style="filled"];
+    }
+    subgraph cluster_d12 {
+      label="nvl3";
+      nvl12 [label="nvl3\n4x h100-sxm"];
+    }
+  }
+  sw2 -- sw0 [label="400G 2:1\ndegraded", penwidth=3, style="bold,dashed"];
+  sw2 -- sw1 [label="400G 2:1", penwidth=3, style="bold"];
+  sw3 -- sw0 [label="400G 2:1", penwidth=3, style="bold"];
+  sw3 -- sw1 [label="400G 2:1", penwidth=3, style="bold"];
+  sw0 -- nvl2 [label="4x = 1600G", penwidth=3, style="bold"];
+  sw0 -- nvl5 [label="4x = 1600G"];
+  sw1 -- nvl9 [label="4x = 1600G", penwidth=3, style="bold"];
+  sw1 -- nvl12 [label="4x = 1600G"];
+}

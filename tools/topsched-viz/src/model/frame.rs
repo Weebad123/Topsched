@@ -86,6 +86,12 @@ pub const MAX_SLOTS: usize = 64;
 /// The slot of every workload that came when the others were taken.
 pub const OTHER_SLOT: u8 = 63;
 
+/// The level a [`SummaryRow::fragmentation_bp`] is of: the whole site.
+pub const REPORTED_FRAGMENTATION_LEVEL: TopologyLevel = TopologyLevel::Site;
+
+/// The group size a [`SummaryRow::fragmentation_bp`] is for.
+pub const REPORTED_FRAGMENTATION_GROUP: u32 = 8;
+
 /// The most events a frame keeps: the latest.
 pub const MAX_RECENT_EVENTS: usize = 500;
 
@@ -432,8 +438,11 @@ pub struct SummaryRow {
     pub gpus_down: u32,
     /// The workloads that wait.
     pub pending: u32,
-    /// How fragmented the free capacity is, in basis points, if the
-    /// source knows.
+    /// How fragmented the free capacity is, in basis points, as the
+    /// scheduler's own index reports it, if the source has it: for one
+    /// job in groups of eight GPUs anywhere on the site
+    /// ([`REPORTED_FRAGMENTATION_LEVEL`],
+    /// [`REPORTED_FRAGMENTATION_GROUP`]).
     pub fragmentation_bp: Option<u32>,
 }
 

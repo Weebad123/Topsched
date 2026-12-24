@@ -21,8 +21,13 @@ topsched-simulator = { path = "../../simulation/topsched-simulator" }
 topsched-runtime = { path = "../../runtime/topsched-runtime", features = ["client"] }
 # The live feed's own runtime, on its own thread.
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+# The studies whose reports the SVG export draws: a sweep's curves and
+# a capacity study's evaluated points.
+topsched-sim = { path = "../../simulation/topsched-sim" }
 # Frames and their rows are exported, and kept as history.
 serde = { version = "1", features = ["derive"] }
+# The JSON exports are `serde_json` values.
+serde_json = "1"
 thiserror = "2"
 
 [features]
@@ -35,7 +40,8 @@ tui = []
 # Generated clusters, fixtures, occupancy, health noise, golden files
 # and the property harness.
 topsched-testkit = { path = "../../simulation/topsched-testkit" }
-serde_json = "1"
+# Every SVG the exports write is parsed, to see that it is well-formed.
+quick-xml = "0.42"
 # The server the live feed's test follows: store, engine and API on
 # loopback sockets, with an agent beside them.
 topsched-runtime = { path = "../../runtime/topsched-runtime", features = ["client", "embedded", "testing"] }

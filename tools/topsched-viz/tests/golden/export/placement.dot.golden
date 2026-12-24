@@ -1,0 +1,38 @@
+graph placement {
+  graph [fontname="Helvetica", fontsize=11, labelloc=t, label="across (alloc-across): 4 ranks, 1 spare"];
+  node [fontname="Helvetica", fontsize=11, shape=box];
+  edge [fontname="Helvetica", fontsize=11];
+  subgraph cluster_d2 {
+    label="nvl0";
+    subgraph cluster_n0 {
+      label="n0";
+      gpu0 [label="gpu 0\nrank 0 worker"];
+      gpu1 [label="gpu 1\nrank 1 worker"];
+      gpu2 [label="gpu 2\nspare"];
+      nic0 [label="nic 0\nrail 0 plane 0", shape=ellipse];
+    }
+  }
+  subgraph cluster_d9 {
+    label="nvl2";
+    subgraph cluster_n2 {
+      label="n2";
+      gpu8 [label="gpu 8\nrank 2 worker"];
+      gpu9 [label="gpu 9\nrank 3 worker"];
+      nic8 [label="nic 8\nrail 0 plane 0", shape=ellipse];
+    }
+  }
+  sw0 [label="leaf 0\nplane 0"];
+  sw1 [label="leaf 1\nplane 0"];
+  sw2 [label="spine 2\nplane 0"];
+  sw3 [label="spine 3\nplane 0"];
+  nic0 -- gpu0 [label="same PCIe switch"];
+  nic0 -- gpu1 [label="same PCIe switch"];
+  nic8 -- gpu8 [label="same PCIe switch"];
+  nic8 -- gpu9 [label="same PCIe switch"];
+  sw0 -- nic0 [label="400G"];
+  sw1 -- nic8 [label="400G"];
+  sw2 -- sw0 [label="400G 2:1"];
+  sw3 -- sw0 [label="400G 2:1"];
+  sw2 -- sw1 [label="400G 2:1"];
+  sw3 -- sw1 [label="400G 2:1"];
+}

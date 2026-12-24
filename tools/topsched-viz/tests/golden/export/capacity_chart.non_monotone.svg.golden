@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320" role="img" aria-labelledby="title desc" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1A1A1A">
+<title id="title">hgx-busy: service level against load scale (bp)</title>
+<desc id="desc">Capacity study of hgx-busy. 8 points evaluated against load scale (bp): 5 pass, 3 fail. The service level is met at 11250 and not at 12500 (load scale (bp)): both were run, and the threshold lies between them. The midpoints ran out before the two were within the resolution asked for. Not monotone: a higher point passes while a lower one fails.</desc>
+<defs>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#595959" stroke-width="1"/></pattern>
+<pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#595959"/></pattern>
+</defs>
+<rect x="0" y="0" width="760" height="320" fill="#FFFFFF"/>
+<text x="20" y="28" font-size="15" text-anchor="start" fill="#1A1A1A" font-weight="bold">hgx-busy: service level against load scale (bp)</text>
+<text x="20" y="46" font-size="11" text-anchor="start" fill="#595959">The service level is met at 11250 and not at 12500 (load scale (bp)): both were run, and the threshold lies between the…</text>
+<line x1="96" y1="112" x2="720" y2="112" stroke="#D9D9D9" stroke-width="1"/>
+<text x="84" y="116" font-size="12" text-anchor="end" fill="#1A1A1A">passes</text>
+<line x1="96" y1="168" x2="720" y2="168" stroke="#D9D9D9" stroke-width="1"/>
+<text x="84" y="172" font-size="12" text-anchor="end" fill="#1A1A1A">fails</text>
+<line x1="96" y1="206" x2="720" y2="206" stroke="#595959" stroke-width="1"/>
+<line x1="96" y1="206" x2="96" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="96" y="225" font-size="11" text-anchor="middle" fill="#595959">4k</text>
+<line x1="174" y1="206" x2="174" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="174" y="225" font-size="11" text-anchor="middle" fill="#595959">6k</text>
+<line x1="252" y1="206" x2="252" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="252" y="225" font-size="11" text-anchor="middle" fill="#595959">8k</text>
+<line x1="330" y1="206" x2="330" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="330" y="225" font-size="11" text-anchor="middle" fill="#595959">10k</text>
+<line x1="408" y1="206" x2="408" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="408" y="225" font-size="11" text-anchor="middle" fill="#595959">12k</text>
+<line x1="486" y1="206" x2="486" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="486" y="225" font-size="11" text-anchor="middle" fill="#595959">14k</text>
+<line x1="564" y1="206" x2="564" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="564" y="225" font-size="11" text-anchor="middle" fill="#595959">16k</text>
+<line x1="642" y1="206" x2="642" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="642" y="225" font-size="11" text-anchor="middle" fill="#595959">18k</text>
+<line x1="720" y1="206" x2="720" y2="211" stroke="#595959" stroke-width="1"/>
+<text x="720" y="225" font-size="11" text-anchor="middle" fill="#595959">20k</text>
+<text x="408" y="246" font-size="12" text-anchor="middle" fill="#1A1A1A">load scale (bp)</text>
+<rect x="378" y="90" width="49" height="100" fill="url(#hatch)" stroke="#595959" stroke-width="1"><title>the threshold is between 11250 and 12500</title></rect>
+<text x="402" y="82" font-size="11" text-anchor="middle" fill="#1A1A1A">threshold: 11250 to 12500 (not resolved)</text>
+<circle cx="135" cy="112" r="6" fill="#0072B2" stroke="#0072B2" stroke-width="2"><title>5000: passes</title></circle>
+<circle cx="281" cy="112" r="6" fill="#0072B2" stroke="#0072B2" stroke-width="2"><title>8750: passes</title></circle>
+<circle cx="354" cy="112" r="6" fill="#0072B2" stroke="#0072B2" stroke-width="2"><title>10625: passes</title></circle>
+<circle cx="378" cy="112" r="6" fill="#0072B2" stroke="#0072B2" stroke-width="2"><title>11250: passes</title></circle>
+<circle cx="427" cy="168" r="6" fill="#FFFFFF" stroke="#D55E00" stroke-width="2"><title>12500: fails</title></circle>
+<circle cx="573" cy="168" r="6" fill="#FFFFFF" stroke="#D55E00" stroke-width="2"><title>16250: fails</title></circle>
+<circle cx="642" cy="112" r="6" fill="#0072B2" stroke="#0072B2" stroke-width="2"><title>18000: passes</title></circle>
+<circle cx="720" cy="168" r="6" fill="#FFFFFF" stroke="#D55E00" stroke-width="2"><title>20000: fails</title></circle>
+<text x="20" y="286" font-size="12" text-anchor="start" fill="#1A1A1A" font-weight="bold">Not monotone: a higher point passes while a lower one fails. The threshold is uncertain.</text>
+<text x="20" y="304" font-size="11" text-anchor="start" fill="#595959">fails at 12500, passes at 18000; fails at 16250, passes at 18000</text>
+</svg>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" role="img" aria-labelledby="title desc" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1A1A1A">
+<title id="title">nvl72-mixed: wait_p99_ms against load_scale_bp</title>
+<desc id="desc">Line chart of wait_p99_ms against load_scale_bp. 2 series: policy=default (5 points, from 40000 to 520000); policy=blind (5 points, from 80000 to 1040000).</desc>
+<defs>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#595959" stroke-width="1"/></pattern>
+<pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#595959"/></pattern>
+</defs>
+<rect x="0" y="0" width="760" height="440" fill="#FFFFFF"/>
+<text x="76" y="28" font-size="15" text-anchor="start" fill="#1A1A1A" font-weight="bold">nvl72-mixed: wait_p99_ms against load_scale_bp</text>
+<text x="76" y="46" font-size="11" text-anchor="start" fill="#595959">line: median of 5 seeds; band: 10th to 90th percentile</text>
+<line x1="76" y1="380" x2="580" y2="380" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="384" font-size="11" text-anchor="end" fill="#595959">0k</text>
+<line x1="76" y1="301" x2="580" y2="301" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="305" font-size="11" text-anchor="end" fill="#595959">500k</text>
+<line x1="76" y1="222" x2="580" y2="222" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="226" font-size="11" text-anchor="end" fill="#595959">1000k</text>
+<line x1="76" y1="143" x2="580" y2="143" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="147" font-size="11" text-anchor="end" fill="#595959">1500k</text>
+<line x1="76" y1="64" x2="580" y2="64" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="68" font-size="11" text-anchor="end" fill="#595959">2000k</text>
+<line x1="76" y1="380" x2="580" y2="380" stroke="#595959" stroke-width="1"/>
+<line x1="76" y1="380" x2="76" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="76" y="399" font-size="11" text-anchor="middle" fill="#595959">4k</text>
+<line x1="160" y1="380" x2="160" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="160" y="399" font-size="11" text-anchor="middle" fill="#595959">6k</text>
+<line x1="244" y1="380" x2="244" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="244" y="399" font-size="11" text-anchor="middle" fill="#595959">8k</text>
+<line x1="328" y1="380" x2="328" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="328" y="399" font-size="11" text-anchor="middle" fill="#595959">10k</text>
+<line x1="412" y1="380" x2="412" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="412" y="399" font-size="11" text-anchor="middle" fill="#595959">12k</text>
+<line x1="496" y1="380" x2="496" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="496" y="399" font-size="11" text-anchor="middle" fill="#595959">14k</text>
+<line x1="580" y1="380" x2="580" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="580" y="399" font-size="11" text-anchor="middle" fill="#595959">16k</text>
+<text x="328" y="424" font-size="12" text-anchor="middle" fill="#1A1A1A">load_scale_bp</text>
+<text x="20" y="222" font-size="12" text-anchor="middle" fill="#1A1A1A" transform="rotate(-90 20 222)">wait_p99_ms</text>
+<polygon points="118,370 223,363 328,342 433,306 538,256 538,314 433,340 328,359 223,371 118,374" fill="#0072B2" fill-opacity="0.18" stroke="none"/>
+<polygon points="118,361 223,346 328,304 433,233 538,133 538,248 433,301 328,339 223,362 118,369" fill="#E69F00" fill-opacity="0.18" stroke="none"/>
+<polyline points="118,373 223,368 328,354 433,331 538,297" fill="none" stroke="#0072B2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="118,367 223,357 328,329 433,282 538,215" fill="none" stroke="#E69F00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="118" cy="373" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>policy=default: 40000 at 5000</title></circle>
+<circle cx="223" cy="368" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>policy=default: 70000 at 7500</title></circle>
+<circle cx="328" cy="354" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>policy=default: 160000 at 10000</title></circle>
+<circle cx="433" cy="331" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>policy=default: 310000 at 12500</title></circle>
+<circle cx="538" cy="297" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>policy=default: 520000 at 15000</title></circle>
+<rect x="114" y="363" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>policy=blind: 80000 at 5000</title></rect>
+<rect x="219" y="353" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>policy=blind: 140000 at 7500</title></rect>
+<rect x="324" y="325" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>policy=blind: 320000 at 10000</title></rect>
+<rect x="429" y="278" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>policy=blind: 620000 at 12500</title></rect>
+<rect x="534" y="211" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>policy=blind: 1040000 at 15000</title></rect>
+<rect x="590" y="211" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"/>
+<text x="606" y="219" font-size="12" text-anchor="start" fill="#1A1A1A">policy=blind</text>
+<circle cx="594" cy="297" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"/>
+<text x="606" y="301" font-size="12" text-anchor="start" fill="#1A1A1A">policy=default</text>
+</svg>

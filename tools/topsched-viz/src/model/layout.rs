@@ -312,6 +312,45 @@ pub struct Block {
     pub gpus: u32,
 }
 
+impl Block {
+    /// The blocks of `topology`, in the order of their domains' IDs:
+    /// for each NVLink domain the Leaf-level domain above it, or its
+    /// parent where there is none.
+    #[must_use]
+    pub fn all(topology: &Topology) -> Vec<Self> {
+        let mut members: BTreeMap<DomainId, Vec<DomainId>> = BTreeMap::new();
+        for domain in topology.domains_at(TopologyLevel::NvlinkDomain) {
+            let block = topology
+                .ancestor(*domain, TopologyLevel::Leaf)
+                .or_else(|| topology.domain(*domain).and_then(|found| found.parent()))
+                .unwrap_or(*domain);
+            members.entry(block).or_default().push(*domain);
+        }
+        members
+            .into_iter()
+            .map(|(domain, nvlink_domains)| {
+                let nodes: Vec<NodeId> = nvlink_domains
+                    .iter()
+                    .flat_map(|member| topology.nodes_in(*member).iter().copied())
+                    .collect();
+                let gpus = nvlink_domains
+                    .iter()
+                    .map(|member| topology.gpus_in(*member).len() as u32)
+                    .sum();
+                Self {
+                    domain,
+                    title: topology
+                        .domain(domain)
+                        .map_or_else(String::new, |found| found.name().to_owned()),
+                    nvlink_domains,
+                    nodes,
+                    gpus,
+                }
+            })
+            .collect()
+    }
+}
+
 /// A row of a group, before the group has a place.
 #[derive(Debug, Default)]
 struct RowDraft {
@@ -491,44 +530,14 @@ impl Layout {
             .map(|gpu| nvlink_of_domain[gpu.nvlink_domain.get() as usize])
             .collect();
 
-        // The blocks: the Leaf-level domain above each NVLink domain,
-        // or its parent where there is none.
-        let mut members: BTreeMap<DomainId, Vec<DomainId>> = BTreeMap::new();
-        for domain in &nvlink {
-            let block = topology
-                .ancestor(*domain, TopologyLevel::Leaf)
-                .or_else(|| topology.domain(*domain).and_then(|found| found.parent()))
-                .unwrap_or(*domain);
-            members.entry(block).or_default().push(*domain);
-        }
+        let blocks = Block::all(&topology);
         let mut block_of_nvlink = vec![NONE; nvlink.len()];
-        let blocks: Vec<Block> = members
-            .into_iter()
-            .enumerate()
-            .map(|(index, (domain, nvlink_domains))| {
-                for member in &nvlink_domains {
-                    let place = nvlink_of_domain[member.get() as usize];
-                    block_of_nvlink[place as usize] = index as u32;
-                }
-                let nodes: Vec<NodeId> = nvlink_domains
-                    .iter()
-                    .flat_map(|member| topology.nodes_in(*member).iter().copied())
-                    .collect();
-                let gpus = nvlink_domains
-                    .iter()
-                    .map(|member| topology.gpus_in(*member).len() as u32)
-                    .sum();
-                Block {
-                    domain,
-                    title: topology
-                        .domain(domain)
-                        .map_or_else(String::new, |found| found.name().to_owned()),
-                    nvlink_domains,
-                    nodes,
-                    gpus,
-                }
-            })
-            .collect();
+        for (index, block) in blocks.iter().enumerate() {
+            for member in &block.nvlink_domains {
+                let place = nvlink_of_domain[member.get() as usize];
+                block_of_nvlink[place as usize] = index as u32;
+            }
+        }
         let node_block: Vec<u32> = topology
             .nodes()
             .map(|node| {

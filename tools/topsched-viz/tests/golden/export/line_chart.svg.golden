@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" role="img" aria-labelledby="title desc" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1A1A1A">
+<title id="title">pending workloads against time (s)</title>
+<desc id="desc">Line chart of pending workloads against time (s). 3 series: queue-0 (13 points, from 20 to 56); queue-1 (13 points, from 27 to 51); queue-2 (13 points, from 34 to 55).</desc>
+<defs>
+<pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#595959" stroke-width="1"/></pattern>
+<pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#595959"/></pattern>
+</defs>
+<rect x="0" y="0" width="760" height="440" fill="#FFFFFF"/>
+<text x="76" y="28" font-size="15" text-anchor="start" fill="#1A1A1A" font-weight="bold">pending workloads against time (s)</text>
+<line x1="76" y1="380" x2="580" y2="380" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="384" font-size="11" text-anchor="end" fill="#595959">0</text>
+<line x1="76" y1="327" x2="580" y2="327" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="331" font-size="11" text-anchor="end" fill="#595959">10</text>
+<line x1="76" y1="274" x2="580" y2="274" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="278" font-size="11" text-anchor="end" fill="#595959">20</text>
+<line x1="76" y1="222" x2="580" y2="222" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="226" font-size="11" text-anchor="end" fill="#595959">30</text>
+<line x1="76" y1="169" x2="580" y2="169" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="173" font-size="11" text-anchor="end" fill="#595959">40</text>
+<line x1="76" y1="116" x2="580" y2="116" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="120" font-size="11" text-anchor="end" fill="#595959">50</text>
+<line x1="76" y1="64" x2="580" y2="64" stroke="#D9D9D9" stroke-width="1"/>
+<text x="68" y="68" font-size="11" text-anchor="end" fill="#595959">60</text>
+<line x1="76" y1="380" x2="580" y2="380" stroke="#595959" stroke-width="1"/>
+<line x1="76" y1="380" x2="76" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="76" y="399" font-size="11" text-anchor="middle" fill="#595959">0</text>
+<line x1="139" y1="380" x2="139" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="139" y="399" font-size="11" text-anchor="middle" fill="#595959">500</text>
+<line x1="202" y1="380" x2="202" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="202" y="399" font-size="11" text-anchor="middle" fill="#595959">1000</text>
+<line x1="265" y1="380" x2="265" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="265" y="399" font-size="11" text-anchor="middle" fill="#595959">1500</text>
+<line x1="328" y1="380" x2="328" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="328" y="399" font-size="11" text-anchor="middle" fill="#595959">2000</text>
+<line x1="391" y1="380" x2="391" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="391" y="399" font-size="11" text-anchor="middle" fill="#595959">2500</text>
+<line x1="454" y1="380" x2="454" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="454" y="399" font-size="11" text-anchor="middle" fill="#595959">3000</text>
+<line x1="517" y1="380" x2="517" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="517" y="399" font-size="11" text-anchor="middle" fill="#595959">3500</text>
+<line x1="580" y1="380" x2="580" y2="385" stroke="#595959" stroke-width="1"/>
+<text x="580" y="399" font-size="11" text-anchor="middle" fill="#595959">4000</text>
+<text x="328" y="424" font-size="12" text-anchor="middle" fill="#1A1A1A">time (s)</text>
+<text x="20" y="222" font-size="12" text-anchor="middle" fill="#1A1A1A" transform="rotate(-90 20 222)">pending workloads</text>
+<polyline points="76,85 113,143 151,190 189,227 227,253 265,269 302,274 340,269 378,253 416,227 454,190 491,143 529,85" fill="none" stroke="#0072B2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="76,174 113,195 151,216 189,227 227,237 265,237 302,237 340,227 378,216 416,195 454,174 491,143 529,111" fill="none" stroke="#E69F00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="76,174 113,185 151,195 189,200 227,200 265,200 302,195 340,185 378,174 416,158 454,137 491,116 529,90" fill="none" stroke="#009E73" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="76" cy="85" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 56 at 0</title></circle>
+<circle cx="113" cy="143" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 45 at 300</title></circle>
+<circle cx="151" cy="190" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 36 at 600</title></circle>
+<circle cx="189" cy="227" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 29 at 900</title></circle>
+<circle cx="227" cy="253" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 24 at 1200</title></circle>
+<circle cx="265" cy="269" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 21 at 1500</title></circle>
+<circle cx="302" cy="274" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 20 at 1800</title></circle>
+<circle cx="340" cy="269" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 21 at 2100</title></circle>
+<circle cx="378" cy="253" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 24 at 2400</title></circle>
+<circle cx="416" cy="227" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 29 at 2700</title></circle>
+<circle cx="454" cy="190" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 36 at 3000</title></circle>
+<circle cx="491" cy="143" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 45 at 3300</title></circle>
+<circle cx="529" cy="85" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"><title>queue-0: 56 at 3600</title></circle>
+<rect x="72" y="170" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 39 at 0</title></rect>
+<rect x="109" y="191" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 35 at 300</title></rect>
+<rect x="147" y="212" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 31 at 600</title></rect>
+<rect x="185" y="223" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 29 at 900</title></rect>
+<rect x="223" y="233" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 27 at 1200</title></rect>
+<rect x="261" y="233" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 27 at 1500</title></rect>
+<rect x="298" y="233" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 27 at 1800</title></rect>
+<rect x="336" y="223" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 29 at 2100</title></rect>
+<rect x="374" y="212" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 31 at 2400</title></rect>
+<rect x="412" y="191" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 35 at 2700</title></rect>
+<rect x="450" y="170" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 39 at 3000</title></rect>
+<rect x="487" y="139" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 45 at 3300</title></rect>
+<rect x="525" y="107" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"><title>queue-1: 51 at 3600</title></rect>
+<polygon points="76,169 81,178 71,178" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 39 at 0</title></polygon>
+<polygon points="113,180 118,189 108,189" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 37 at 300</title></polygon>
+<polygon points="151,190 156,199 146,199" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 35 at 600</title></polygon>
+<polygon points="189,195 194,204 184,204" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 34 at 900</title></polygon>
+<polygon points="227,195 232,204 222,204" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 34 at 1200</title></polygon>
+<polygon points="265,195 270,204 260,204" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 34 at 1500</title></polygon>
+<polygon points="302,190 307,199 297,199" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 35 at 1800</title></polygon>
+<polygon points="340,180 345,189 335,189" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 37 at 2100</title></polygon>
+<polygon points="378,169 383,178 373,178" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 39 at 2400</title></polygon>
+<polygon points="416,153 421,162 411,162" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 42 at 2700</title></polygon>
+<polygon points="454,132 459,141 449,141" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 46 at 3000</title></polygon>
+<polygon points="491,111 496,120 486,120" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 50 at 3300</title></polygon>
+<polygon points="529,85 534,94 524,94" fill="#009E73" stroke="#FFFFFF" stroke-width="2"><title>queue-2: 55 at 3600</title></polygon>
+<circle cx="594" cy="85" r="4" fill="#0072B2" stroke="#FFFFFF" stroke-width="2"/>
+<text x="606" y="89" font-size="12" text-anchor="start" fill="#1A1A1A">queue-0</text>
+<polygon points="594,95 599,104 589,104" fill="#009E73" stroke="#FFFFFF" stroke-width="2"/>
+<text x="606" y="104" font-size="12" text-anchor="start" fill="#1A1A1A">queue-2</text>
+<rect x="590" y="111" width="8" height="8" fill="#E69F00" stroke="#FFFFFF" stroke-width="2"/>
+<text x="606" y="119" font-size="12" text-anchor="start" fill="#1A1A1A">queue-1</text>
+</svg>
