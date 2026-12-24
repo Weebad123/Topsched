@@ -1,0 +1,19 @@
+Write a cluster into an empty store: its topology, tenancy and policy
+
+Usage: topsched admin bootstrap [OPTIONS] --topology <SPEC> --tenancy <FILE> --policy <FILE>
+
+Options:
+      --topology <SPEC>  The topology spec (YAML or JSON)
+      --tenancy <FILE>   The tenants, projects, queues and priority classes (YAML)
+      --policy <FILE>    The policy (TOML)
+  -h, --help             Print help
+  -V, --version          Print version
+
+Global options:
+      --endpoint <URL>     The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+      --token-file <PATH>  A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+      --profile <NAME>     The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+      --output <FORMAT>    How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml) [default: table] [possible values: table, wide, json, yaml]
+      --no-color           Write no colour, even to a terminal (so does NO_COLOR)
+  -q, --quiet              Write nothing but results and errors
+  -v, --verbose...         Say more of what is done; again for more still

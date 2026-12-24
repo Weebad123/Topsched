@@ -1,0 +1,52 @@
+Set the health of a component
+
+Usage: topsched admin health set [OPTIONS] --component <COMPONENT> --state <STATE>
+
+Options:
+      --component <COMPONENT>
+          The component: gpu:12, nic:5, node:3, link:4, switch:2, plane:1, domain:7
+
+      --state <STATE>
+          Its health
+
+          Possible values:
+          - healthy:     Fine
+          - suspect:     Possibly failing: avoided where possible
+          - degraded:    Working worse than it should: avoided where possible
+          - quarantined: Taken out of service
+          - in-repair:   Being repaired
+          - burn-in:     Being tested after a repair
+
+      --reason <TEXT>
+          Why, for people; again for more reasons
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still

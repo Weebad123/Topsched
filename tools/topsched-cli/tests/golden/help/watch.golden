@@ -1,0 +1,49 @@
+Follow the scheduler's notices and decisions as they happen
+
+Usage: topsched watch [OPTIONS] [STREAM]
+
+Arguments:
+  [STREAM]
+          What to follow [default: both]
+
+          Possible values:
+          - notices:   What the scheduler tells the world: checkpoints, preemptions, releases
+          - decisions: What the scheduler decides: placements, reservations, rejections
+
+Options:
+      --workload <ID>
+          Only what is about this workload
+
+      --from-cycle <N>
+          Begin at this cycle, with what the server still holds of it [default: from now]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still

@@ -1,0 +1,21 @@
+Run a scenario under policies side by side
+
+Usage: topsched sim compare [OPTIONS] --variant <NAME=POLICY_FILE> <SCENARIO>
+
+Arguments:
+  <SCENARIO>  The scenario: a name of the catalogue, or a file
+
+Options:
+      --variant <NAME=POLICY_FILE>  A variant: a name and the policy it runs, NAME=POLICY_FILE; again for more
+      --seeds <N>                   How many seeds each variant is run with [default: 10]
+  -h, --help                        Print help
+  -V, --version                     Print version
+
+Global options:
+      --endpoint <URL>     The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+      --token-file <PATH>  A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+      --profile <NAME>     The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+      --output <FORMAT>    How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml) [default: table] [possible values: table, wide, json, yaml]
+      --no-color           Write no colour, even to a terminal (so does NO_COLOR)
+  -q, --quiet              Write nothing but results and errors
+  -v, --verbose...         Say more of what is done; again for more still

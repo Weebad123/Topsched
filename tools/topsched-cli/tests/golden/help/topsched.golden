@@ -1,0 +1,69 @@
+Run the topsched GPU scheduler, and look at what it does.
+
+Start a server; hand in, inspect, explain and withdraw workloads; look at the cluster, its queues and its topology; administer it; run simulations, suites, the regression gate, comparisons, sweeps and capacity studies; verify and view replays — and watch any of it live in the terminal.
+
+Usage: topsched [OPTIONS] <COMMAND>
+
+Server:
+  serve        Run a topsched server: the API, the engine and the store
+
+Workloads:
+  submit       Hand a workload in, from a file or from options
+  withdraw     Withdraw a workload: it stops waiting, or stops running
+  resize       Change how many replicas a workload runs
+  get          Show one thing in full
+  list         List things
+  watch        Follow the scheduler's notices and decisions as they happen
+  explain      Say why a workload is where it is, or why it waits
+  preview      Say where a workload would be placed now, without handing it in
+
+Cluster:
+  cluster      The cluster at a glance
+  queue        A queue at a glance
+  topo         Look at, export, generate and check topologies
+
+Admin:
+  admin        Administer a cluster: bootstrap, health, faults, cycles, policy
+
+Simulation:
+  sim          Run simulations, suites, the regression gate and studies
+  replay       Verify and view recorded simulations
+
+Other:
+  config       Show and change the profiles of the profiles file
+  completions  Write a completion script for a shell
+  man          Write the manual pages of every command into a directory
+  version      Show the version of topsched and of its parts
+
+Run 'topsched <COMMAND> --help' for the options of a command.
+
+Options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

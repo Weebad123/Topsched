@@ -1,0 +1,66 @@
+Run a topsched server: the API, the engine and the store
+
+Usage: topsched serve [OPTIONS]
+
+Options:
+      --config <PATH>
+          The server's configuration file (TOML)
+
+      --grpc-addr <ADDR>
+          The address the gRPC API listens on
+
+      --http-addr <ADDR>
+          The address the REST API and the metrics listen on
+
+      --dev
+          Run a development server: a cluster of a preset, bootstrapped on start, with no authentication
+
+      --preset <NAME>
+          The cluster the development server is bootstrapped with
+
+          Possible values:
+          - tiny:      A few nodes: for trying things out
+          - hgx-su:    One scalable unit of an HGX SuperPOD: 256 GPUs
+          - nvl72-su:  One scalable unit of NVL72 racks: 576 GPUs
+          - nvl72-two: Two scalable units of NVL72 racks: 1 152 GPUs
+          - hgx-large: A large HGX SuperPOD
+
+      --agent
+          Run an agent beside the development server that answers for the hardware: workloads start, run and finish
+
+      --store <STORE>
+          Where the development server keeps its state: memory, or redb:PATH
+
+      --seed <N>
+          The seed of the development server's agent
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still

@@ -1,0 +1,51 @@
+Write the spec of a generated topology
+
+Usage: topsched topo generate [OPTIONS] <FAMILY> [PARAM]...
+
+Arguments:
+  <FAMILY>
+          The family
+
+          Possible values:
+          - fat-tree:     A k-ary fat tree of single-node NVLink domains
+          - hgx-superpod: Scalable units of 8-GPU HGX nodes on a rail-optimised fabric
+          - nvl72-su:     Scalable units of NVL72 racks, a rack to an NVLink domain
+          - dual-plane:   Segments of nodes on two independent fabric planes
+
+  [PARAM]...
+          Parameters of the family, as key=value: num_sus=4
+
+Options:
+  -o, --out <FILE>
+          The file to write [default: standard output]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still

@@ -1,16 +1,54 @@
 [package]
 name = "topsched-cli"
+description = "The topsched command-line tool: run a server, hand in and look at workloads, look at the cluster, administer it, run and study simulations, replay them, and watch all of it in the terminal."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "topsched_cli"
+path = "src/lib.rs"
+
 [[bin]]
-name = "topsched-cli"
+name = "topsched"
 path = "src/main.rs"
 
 [dependencies]
-topsched-runtime = { path = "../../runtime/topsched-runtime" }
+# The runtime layer: the typed client every command that talks to a
+# server goes through, the embedded runtime `serve --dev` runs, and
+# the cluster presets it offers.
+topsched-runtime = { path = "../../runtime/topsched-runtime", features = ["client", "embedded", "testing"] }
+# The simulation layer: scenarios, the catalogue, suites, the
+# regression gate, comparisons, sweeps and capacity studies.
 topsched-sim = { path = "../../simulation/topsched-sim" }
-topsched-viz = { path = "../topsched-viz" }
-topsched-tools = { path = "../topsched-tools" }
+# The terminal UI, `sim run --viz` and `replay view`: only with the
+# feature `tui`.
+topsched-viz = { path = "../topsched-viz", optional = true, default-features = false }
+# The command line itself: its parser and its help.
+clap = { version = "4.6", features = ["derive"] }
+# Every command runs on a runtime of its own.
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time"] }
+# Output in JSON and YAML, files read in either, and the profiles file
+# in TOML.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_norway = "0.9"
+toml = "1"
+thiserror = "2"
+
+[features]
+default = ["tui"]
+# `tui`: the terminal UI — `sim run --viz` and `replay view`. Without
+# it the two are refused with a usage error that names the feature.
+tui = ["dep:topsched-viz", "topsched-viz/tui"]
+
+[dev-dependencies]
+# Golden files of the help of every command.
+topsched-testkit = { path = "../../simulation/topsched-testkit" }
+
+# The help of every command against its golden file: the help that is
+# pinned is the one of a build with the terminal UI.
+[[test]]
+name = "help"
+required-features = ["tui"]

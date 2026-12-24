@@ -1,0 +1,57 @@
+Workloads, by ID
+
+Usage: topsched list workloads [OPTIONS]
+
+Options:
+      --queue <ID>
+          Only those of this queue
+
+      --tenant <ID>
+          Only those of this tenant
+
+      --phase <PHASE>
+          Only those in these phases; again, or comma-separated, for more
+
+          Possible values:
+          - pending:   It waits to be placed
+          - running:   It holds GPUs
+          - finished:  It has run to its end
+          - withdrawn: It was withdrawn
+          - rejected:  It was refused for good
+
+      --limit <N>
+          At most this many [default: 100]
+
+      --all
+          All of them, however many
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still

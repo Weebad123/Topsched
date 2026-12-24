@@ -1,0 +1,92 @@
+Hand a workload in, from a file or from options
+
+Usage: topsched submit [OPTIONS] [FILE]
+
+Arguments:
+  [FILE]
+          The workload's file (YAML or JSON), or - for standard input
+
+Options:
+      --name <ID>
+          The workload's ID
+
+      --tenant <ID>
+          The tenant it belongs to
+
+      --project <ID>
+          The project it belongs to
+
+      --queue <ID>
+          The queue it waits in
+
+      --class <NAME>
+          Its priority class
+
+      --gpus <N>
+          The GPUs of a replica
+
+      --tp <N>
+          Tensor parallelism: the GPUs a rank's tensors are split over
+
+      --pp <N>
+          Pipeline parallelism: the stages of a replica
+
+      --kind <KIND>
+          What the workload does [default: training]
+
+          Possible values:
+          - training:  A training job: a gang of ranks that start together
+          - inference: An inference service: replicas that run until withdrawn
+
+      --replicas <N>
+          How many replicas
+
+      --runtime <DUR>
+          How long it expects to run, such as 6h
+
+      --spares-per <N>
+          Hot spares to hold for every replica
+
+      --dry-run
+          Check the workload, and say where it would go, without handing it in
+
+      --wait <STATE>
+          Wait until the workload is running, or has finished
+
+          Possible values:
+          - running:  Until the workload runs
+          - finished: Until it has finished, been withdrawn or been rejected
+
+      --timeout <DUR>
+          How long to wait at the most, such as 10m [default: no limit]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+Global options:
+      --endpoint <URL>
+          The server to talk to: its gRPC endpoint, such as http://127.0.0.1:50051 [env: TOPSCHED_ENDPOINT]
+
+      --token-file <PATH>
+          A file whose first line is the bearer token to present [env: TOPSCHED_TOKEN_FILE]
+
+      --profile <NAME>
+          The profile of the profiles file to take the endpoint and the token from [env: TOPSCHED_PROFILE]
+
+      --output <FORMAT>
+          How results are written: a table for people (table), one with every column (wide), or a document for programs (json, yaml)
+          
+          [default: table]
+          [possible values: table, wide, json, yaml]
+
+      --no-color
+          Write no colour, even to a terminal (so does NO_COLOR)
+
+  -q, --quiet
+          Write nothing but results and errors
+
+  -v, --verbose...
+          Say more of what is done; again for more still
