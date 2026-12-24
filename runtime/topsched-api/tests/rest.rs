@@ -687,6 +687,16 @@ async fn bootstrap_and_policy() {
     .await
     .expect_error(412, "FAILED_PRECONDITION", None);
 
+    // The topology's spec, as it was bootstrapped.
+    let stored = admin(get("/v1/admin/topology/spec")).await.expect(200);
+    assert_eq!(
+        stored,
+        json!({ "spec": serde_json::to_value(common::topology_spec()).unwrap() })
+    );
+    admin(get("/v1/admin/topology/spec?level=leaf"))
+        .await
+        .expect_error(400, "INVALID_ARGUMENT", Some("level"));
+
     // The policy, read and written by compare-and-swap.
     let policy = admin(get("/v1/admin/policy")).await.expect(200);
     let direct = h.services.admin.get_policy(&common::admin()).unwrap();
@@ -1027,6 +1037,7 @@ fn every_route() -> Vec<(&'static str, Req)> {
             post("/v1/admin/bootstrap").json(&bootstrap_body()),
         ),
         ("GetTopology", get("/v1/admin/topology")),
+        ("GetTopologySpec", get("/v1/admin/topology/spec")),
         ("GetDomain", get("/v1/admin/domains/0")),
         ("ListAllocations", get("/v1/admin/allocations")),
         ("ListReservations", get("/v1/admin/reservations")),

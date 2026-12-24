@@ -524,43 +524,75 @@ pub struct CellChange {
 }
 
 /// What changed in a list of rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct RowsDiff {
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RowsDiff<T> {
     /// The rows of the list as it is now that are new or other than
-    /// they were, by their place.
-    pub changed: Vec<usize>,
+    /// they were, each with its place, in the order of the places.
+    pub changed: Vec<(usize, T)>,
     /// How many rows there were.
     pub len_before: usize,
     /// How many there are. Rows from here on are gone.
     pub len_after: usize,
 }
 
-impl RowsDiff {
-    fn of<T: PartialEq>(before: &[T], after: &[T]) -> Self {
+impl<T> Default for RowsDiff<T> {
+    fn default() -> Self {
         Self {
-            changed: (0..after.len())
-                .filter(|place| before.get(*place) != Some(&after[*place]))
+            changed: Vec::new(),
+            len_before: 0,
+            len_after: 0,
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> RowsDiff<T> {
+    fn of(before: &[T], after: &[T]) -> Self {
+        Self {
+            changed: after
+                .iter()
+                .enumerate()
+                .filter(|(place, row)| before.get(*place) != Some(*row))
+                .map(|(place, row)| (place, row.clone()))
                 .collect(),
             len_before: before.len(),
             len_after: after.len(),
         }
     }
 
+    /// Makes of `rows`, the list as it was, the list as it is.
+    fn apply(&self, rows: &mut Vec<T>) {
+        rows.truncate(self.len_after);
+        for (place, row) in &self.changed {
+            match rows.get_mut(*place) {
+                Some(old) => *old = row.clone(),
+                // New rows come in the order of their places.
+                None => rows.push(row.clone()),
+            }
+        }
+    }
+}
+
+impl<T> RowsDiff<T> {
     /// Whether nothing changed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty() && self.len_before == self.len_after
     }
+
+    /// The places of the rows that are new or other than they were.
+    pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
+        self.changed.iter().map(|(place, _)| *place)
+    }
 }
 
 /// What changed in the event log: it lost its oldest `dropped` events
 /// and gained `appended` at its end.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EventsDiff {
     /// How many of the events there were are gone, from the oldest.
     pub dropped: usize,
-    /// How many events are new, at the end.
-    pub appended: usize,
+    /// The events that are new, at the end, oldest first.
+    pub appended: Vec<EventRow>,
 }
 
 impl EventsDiff {
@@ -575,41 +607,59 @@ impl EventsDiff {
             .unwrap_or(before.len());
         Self {
             dropped,
-            appended: after.len() - (before.len() - dropped),
+            appended: after[before.len() - dropped..].to_vec(),
         }
+    }
+
+    /// Makes of `events`, the log as it was, the log as it is.
+    fn apply(&self, events: &mut Vec<EventRow>) {
+        events.drain(..self.dropped.min(events.len()));
+        events.extend(self.appended.iter().cloned());
     }
 
     /// Whether nothing changed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.dropped == 0 && self.appended == 0
+        self.dropped == 0 && self.appended.is_empty()
     }
 }
 
-/// What changed from one frame to the next: what there is to draw
-/// again, and to keep as history.
+/// What changed from one frame to the next, with what it changed to:
+/// what there is to draw again, and what it takes to make the later
+/// frame's view of the earlier — [`Frame::apply`] — which is how a
+/// [`History`](super::history::History) keeps the frames between its
+/// keyframes.
+///
+/// A diff is of what is [drawn](Frame#what-is-drawn-and-what-is-behind-it):
+/// the scheduler's records behind a frame are not in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FrameDiff {
     /// The frames are of clusters of different sizes: nothing of the
     /// one says anything about the other, and everything is to be
     /// drawn again. `cells` and `domains` then list every GPU and
-    /// NVLink domain of the later frame.
+    /// NVLink domain of the later frame, and the diff cannot be
+    /// [applied](Frame::apply).
     pub resized: bool,
     /// The GPUs whose cells changed, in the order of their IDs.
     pub cells: Vec<CellChange>,
-    /// The NVLink domains whose aggregates changed, in the order of
-    /// their IDs.
-    pub domains: Vec<DomainId>,
+    /// The NVLink domains whose aggregates changed, as they are now,
+    /// in the order of their IDs.
+    pub domains: Vec<DomainAggregate>,
     /// What changed among the workloads that wait.
-    pub pending: RowsDiff,
+    pub pending: RowsDiff<PendingRow>,
     /// What changed among the queues.
-    pub queues: RowsDiff,
+    pub queues: RowsDiff<QueueRow>,
     /// What changed in the event log.
     pub events: EventsDiff,
-    /// Whether the summary changed.
-    pub summary: bool,
-    /// Whether the time or the revision changed.
-    pub clock: bool,
+    /// The summary, if it changed.
+    pub summary: Option<SummaryRow>,
+    /// The time and the revision, if either changed.
+    pub clock: Option<(u64, Revision)>,
+    /// The legend and how many workloads share [`OTHER_SLOT`], if
+    /// either changed.
+    pub legend: Option<(Vec<(u8, WorkloadId)>, usize)>,
+    /// Whether the cluster's health is known, if that changed.
+    pub health_known: Option<bool>,
 }
 
 impl FrameDiff {
@@ -622,8 +672,83 @@ impl FrameDiff {
             && self.pending.is_empty()
             && self.queues.is_empty()
             && self.events.is_empty()
-            && !self.summary
-            && !self.clock
+            && self.summary.is_none()
+            && self.clock.is_none()
+            && self.legend.is_none()
+            && self.health_known.is_none()
+    }
+
+    /// About how many bytes the diff holds: counted from its cells,
+    /// aggregates and rows, as [`Frame::size_estimate`] counts a
+    /// frame.
+    #[must_use]
+    pub fn size_estimate(&self) -> usize {
+        size_of::<Self>()
+            + self.cells.len() * size_of::<CellChange>()
+            + self.domains.len() * size_of::<DomainAggregate>()
+            + self
+                .pending
+                .changed
+                .iter()
+                .map(|(_, row)| size_of::<usize>() + row.size_estimate())
+                .sum::<usize>()
+            + self
+                .queues
+                .changed
+                .iter()
+                .map(|(_, row)| size_of::<usize>() + row.size_estimate())
+                .sum::<usize>()
+            + self
+                .events
+                .appended
+                .iter()
+                .map(EventRow::size_estimate)
+                .sum::<usize>()
+            + self
+                .legend
+                .as_ref()
+                .map_or(0, |(legend, _)| legend_size(legend))
+    }
+}
+
+/// About how many bytes a legend holds.
+fn legend_size(legend: &[(u8, WorkloadId)]) -> usize {
+    legend
+        .iter()
+        .map(|(_, workload)| size_of::<(u8, WorkloadId)>() + workload.as_str().len())
+        .sum()
+}
+
+impl PendingRow {
+    /// About how many bytes the row holds: itself and its names.
+    #[must_use]
+    pub fn size_estimate(&self) -> usize {
+        size_of::<Self>()
+            + self.workload.as_str().len()
+            + self.queue.as_str().len()
+            + self.class.as_str().len()
+    }
+}
+
+impl QueueRow {
+    /// About how many bytes the row holds: itself and its name.
+    #[must_use]
+    pub fn size_estimate(&self) -> usize {
+        size_of::<Self>() + self.queue.as_str().len()
+    }
+}
+
+impl EventRow {
+    /// About how many bytes the row holds: itself, its text and the
+    /// name of its workload.
+    #[must_use]
+    pub fn size_estimate(&self) -> usize {
+        size_of::<Self>()
+            + self.text.len()
+            + self
+                .workload
+                .as_ref()
+                .map_or(0, |workload| workload.as_str().len())
     }
 }
 
@@ -771,6 +896,26 @@ enum Health {
 
 /// The cluster at one moment, as it is drawn. See the
 /// [module documentation](self).
+///
+/// # What is drawn and what is behind it
+///
+/// A frame is two things. What is **drawn** is in its public fields:
+/// the time, the cells, the aggregates, the legend, the rows, the
+/// summary. That is what a frame is [written out](Serialize) as, what
+/// a [`FrameDiff`] is of, what [`same_view`](Self::same_view)
+/// compares, and what a [`History`](super::history::History) keeps.
+///
+/// **Behind** it are the scheduler's records of the moment — the
+/// allocations, the reservations, the health records, the latest
+/// decisions — which a frame that was [built](Self::build) shares
+/// with its source, and which the inspection helpers
+/// ([`gpu_detail`](Self::gpu_detail),
+/// [`domain_detail`](Self::domain_detail),
+/// [`workload_detail`](Self::workload_detail)) read. A frame without
+/// them is [detached](Self::is_detached): its helpers answer from the
+/// cells and the legend alone — a GPU's state and model, a domain's
+/// counts and free GPUs, a workload's slot — and have no allocation,
+/// rank, NIC, health, reservation or decision to tell of.
 #[derive(Clone, Debug)]
 pub struct Frame {
     /// The moment, in milliseconds on the source's clock.
@@ -804,6 +949,43 @@ pub struct Frame {
     decisions: Arc<BTreeMap<WorkloadId, DecisionRecord>>,
     slots: BTreeMap<WorkloadId, u8>,
     health: Health,
+    /// Whether what is behind the frame has been dropped.
+    detached: bool,
+}
+
+/// A frame is written out as what it shows: the time, the revision,
+/// the cells, the aggregates, the legend, the rows and the summary.
+impl Serialize for Frame {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> core::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct View<'a> {
+            time_ms: u64,
+            revision: Revision,
+            cells: &'a [CellState],
+            domains: &'a [DomainAggregate],
+            health_known: bool,
+            legend: &'a [(u8, WorkloadId)],
+            in_other: usize,
+            pending: &'a [PendingRow],
+            queues: &'a [QueueRow],
+            recent: &'a [EventRow],
+            summary: SummaryRow,
+        }
+        View {
+            time_ms: self.time_ms,
+            revision: self.revision,
+            cells: &self.cells,
+            domains: &self.domains,
+            health_known: self.health_known,
+            legend: &self.legend,
+            in_other: self.in_other,
+            pending: &self.pending,
+            queues: &self.queues,
+            recent: &self.recent,
+            summary: self.summary,
+        }
+        .serialize(to)
+    }
 }
 
 /// The cell of a GPU that `allocation`, in `state`, holds: as a rank,
@@ -968,6 +1150,7 @@ impl Frame {
                 .map(|(w, slot)| (w.clone(), slot))
                 .collect(),
             health,
+            detached: false,
         }
     }
 
@@ -1002,7 +1185,9 @@ impl Frame {
         self.slots.get(workload).copied()
     }
 
-    /// What changed since `prev`: the frame before this one.
+    /// What changed since `prev`, the frame before this one, and what
+    /// it changed to: `prev` with the diff [applied](Self::apply)
+    /// shows what this frame shows.
     #[must_use]
     pub fn diff(&self, prev: &Self) -> FrameDiff {
         let resized =
@@ -1025,8 +1210,9 @@ impl Frame {
             .iter()
             .enumerate()
             .filter(|(index, aggregate)| resized || prev.domains.get(*index) != Some(*aggregate))
-            .map(|(_, aggregate)| aggregate.domain)
+            .map(|(_, aggregate)| *aggregate)
             .collect();
+        let clock = (self.time_ms, self.revision);
         FrameDiff {
             resized,
             cells,
@@ -1034,9 +1220,173 @@ impl Frame {
             pending: RowsDiff::of(&prev.pending, &self.pending),
             queues: RowsDiff::of(&prev.queues, &self.queues),
             events: EventsDiff::of(&prev.recent, &self.recent),
-            summary: self.summary != prev.summary,
-            clock: (self.time_ms, self.revision) != (prev.time_ms, prev.revision),
+            summary: (self.summary != prev.summary).then_some(self.summary),
+            clock: (clock != (prev.time_ms, prev.revision)).then_some(clock),
+            legend: (self.legend != prev.legend || self.in_other != prev.in_other)
+                .then(|| (self.legend.clone(), self.in_other)),
+            health_known: (self.health_known != prev.health_known).then_some(self.health_known),
         }
+    }
+
+    /// Makes this frame show what the next one shows: `diff` is what
+    /// the next frame [differs](Self::diff) from this one by. Returns
+    /// whether it did: a diff between clusters of different sizes
+    /// cannot be applied, and nothing is changed.
+    ///
+    /// Only what is drawn is in a diff. The frame is
+    /// [detached](Self::is_detached) afterwards: the scheduler's
+    /// records it had are of the moment before, and are dropped.
+    #[must_use]
+    pub fn apply(&mut self, diff: &FrameDiff) -> bool {
+        if diff.resized {
+            return false;
+        }
+        for change in &diff.cells {
+            if let Some(cell) = self.cells.get_mut(change.gpu.get() as usize) {
+                *cell = change.to;
+            }
+        }
+        for aggregate in &diff.domains {
+            let found = self
+                .domains
+                .binary_search_by_key(&aggregate.domain, |old| old.domain);
+            if let Ok(index) = found {
+                self.domains[index] = *aggregate;
+            }
+        }
+        diff.pending.apply(&mut self.pending);
+        diff.queues.apply(&mut self.queues);
+        diff.events.apply(&mut self.recent);
+        if let Some(summary) = diff.summary {
+            self.summary = summary;
+        }
+        if let Some((time_ms, revision)) = diff.clock {
+            (self.time_ms, self.revision) = (time_ms, revision);
+        }
+        if let Some((legend, in_other)) = &diff.legend {
+            (self.legend, self.in_other) = (legend.clone(), *in_other);
+        }
+        if let Some(known) = diff.health_known {
+            self.health_known = known;
+        }
+        self.detach();
+        true
+    }
+
+    /// Drops the scheduler's records behind the frame, and leaves
+    /// what is drawn.
+    pub(crate) fn detach(&mut self) {
+        if self.detached {
+            return;
+        }
+        self.detached = true;
+        self.allocations = Arc::default();
+        self.reservations = Arc::default();
+        self.decisions = Arc::default();
+        self.health = Health::Unknown;
+        self.slots = self
+            .legend
+            .iter()
+            .map(|(slot, workload)| (workload.clone(), *slot))
+            .collect();
+    }
+
+    /// A frame of what is drawn alone, with nothing behind it: what a
+    /// [`History`](super::history::History) makes of what it kept.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn detached(
+        topology: Arc<Topology>,
+        time_ms: u64,
+        revision: Revision,
+        cells: Vec<CellState>,
+        domains: Vec<DomainAggregate>,
+        health_known: bool,
+        legend: Vec<(u8, WorkloadId)>,
+        in_other: usize,
+        pending: Vec<PendingRow>,
+        queues: Vec<QueueRow>,
+        recent: Vec<EventRow>,
+        summary: SummaryRow,
+    ) -> Self {
+        let slots = legend
+            .iter()
+            .map(|(slot, workload)| (workload.clone(), *slot))
+            .collect();
+        Self {
+            time_ms,
+            revision,
+            cells,
+            domains,
+            health_known,
+            legend,
+            in_other,
+            pending,
+            queues,
+            recent,
+            summary,
+            topology,
+            allocations: Arc::default(),
+            reservations: Arc::default(),
+            decisions: Arc::default(),
+            slots,
+            health: Health::Unknown,
+            detached: true,
+        }
+    }
+
+    /// Whether the frame is what is drawn alone, without the
+    /// scheduler's records behind it: one that a diff was
+    /// [applied](Self::apply) to, or that comes from a
+    /// [`History`](super::history::History). See
+    /// [what is drawn and what is behind it](Self#what-is-drawn-and-what-is-behind-it).
+    #[must_use]
+    pub fn is_detached(&self) -> bool {
+        self.detached
+    }
+
+    /// Whether this frame and `other` show the same: every cell, every
+    /// aggregate, the legend, every row, the summary, the time and the
+    /// revision. What is behind the two is not compared.
+    #[must_use]
+    pub fn same_view(&self, other: &Self) -> bool {
+        (self.time_ms, self.revision) == (other.time_ms, other.revision)
+            && self.cells == other.cells
+            && self.domains == other.domains
+            && self.health_known == other.health_known
+            && self.legend == other.legend
+            && self.in_other == other.in_other
+            && self.pending == other.pending
+            && self.queues == other.queues
+            && self.recent == other.recent
+            && self.summary == other.summary
+    }
+
+    /// About how many bytes what the frame shows takes: its cells and
+    /// aggregates by their number, its rows by their number and the
+    /// length of their texts. Counted by the frame itself, and no
+    /// allocator is asked; what is behind the frame, which it shares
+    /// with its source, is not counted.
+    #[must_use]
+    pub fn size_estimate(&self) -> usize {
+        size_of::<Self>()
+            + self.cells.len() * size_of::<CellState>()
+            + self.domains.len() * size_of::<DomainAggregate>()
+            + legend_size(&self.legend)
+            + self
+                .pending
+                .iter()
+                .map(PendingRow::size_estimate)
+                .sum::<usize>()
+            + self
+                .queues
+                .iter()
+                .map(QueueRow::size_estimate)
+                .sum::<usize>()
+            + self
+                .recent
+                .iter()
+                .map(EventRow::size_estimate)
+                .sum::<usize>()
     }
 
     /// The live allocation that holds `gpu`, with the rank that runs
@@ -1335,10 +1685,11 @@ mod tests {
         let diff = |before: &[EventRow], after: &[EventRow]| {
             let found = EventsDiff::of(before, after);
             // What is left of the old, and then the new, is the log.
-            let mut rebuilt = before[found.dropped..].to_vec();
-            rebuilt.extend_from_slice(&after[after.len() - found.appended..]);
+            let mut rebuilt = before.to_vec();
+            found.apply(&mut rebuilt);
             assert_eq!(rebuilt, after);
-            (found.dropped, found.appended)
+            assert_eq!(found.is_empty(), before == after);
+            (found.dropped, found.appended.len())
         };
         assert_eq!(diff(&log(0..5), &log(0..5)), (0, 0));
         assert_eq!(diff(&log(0..5), &log(0..8)), (0, 3));
@@ -1351,13 +1702,24 @@ mod tests {
 
     #[test]
     fn rows_differ_by_place() {
-        let diff = RowsDiff::of(&[1, 2, 3], &[1, 5, 3, 4]);
-        assert_eq!(
-            (diff.changed.as_slice(), diff.len_before, diff.len_after),
-            (&[1, 3][..], 3, 4)
-        );
-        let shorter = RowsDiff::of(&[1, 2, 3], &[1]);
-        assert!(shorter.changed.is_empty() && !shorter.is_empty());
-        assert!(RowsDiff::of(&[1, 2], &[1, 2]).is_empty());
+        let diff = |before: &[u32], after: &[u32]| {
+            let found = RowsDiff::of(before, after);
+            // The old rows with the diff applied are the new.
+            let mut rebuilt = before.to_vec();
+            found.apply(&mut rebuilt);
+            assert_eq!(rebuilt, after);
+            assert_eq!(found.is_empty(), before == after);
+            assert_eq!(
+                (found.len_before, found.len_after),
+                (before.len(), after.len())
+            );
+            found.places().collect::<Vec<_>>()
+        };
+        assert_eq!(diff(&[1, 2, 3], &[1, 5, 3, 4]), [1, 3]);
+        assert_eq!(diff(&[1, 2, 3], &[1]), [] as [usize; 0]);
+        assert_eq!(diff(&[1, 2], &[1, 2]), [] as [usize; 0]);
+        assert_eq!(diff(&[], &[7, 8, 9]), [0, 1, 2]);
+        assert_eq!(diff(&[7, 8, 9], &[]), [] as [usize; 0]);
+        assert_eq!(diff(&[1, 2, 3, 4], &[4, 2]), [0]);
     }
 }

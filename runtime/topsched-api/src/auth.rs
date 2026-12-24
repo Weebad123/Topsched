@@ -328,6 +328,8 @@ pub enum Operation {
     Bootstrap,
     /// `AdminService.GetTopology`.
     GetTopology,
+    /// `AdminService.GetTopologySpec`.
+    GetTopologySpec,
     /// `AdminService.GetDomain`.
     GetDomain,
     /// `AdminService.ListAllocations`.
@@ -362,7 +364,7 @@ pub const ADMIN_SERVICE: &str = "AdminService";
 
 impl Operation {
     /// Every operation.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::SubmitWorkload,
         Self::WithdrawWorkload,
         Self::GetWorkload,
@@ -376,6 +378,7 @@ impl Operation {
         Self::WatchDecisions,
         Self::Bootstrap,
         Self::GetTopology,
+        Self::GetTopologySpec,
         Self::GetDomain,
         Self::ListAllocations,
         Self::ListReservations,
@@ -408,6 +411,7 @@ impl Operation {
             Self::WatchDecisions => (SCHEDULER_SERVICE, "WatchDecisions"),
             Self::Bootstrap => (ADMIN_SERVICE, "Bootstrap"),
             Self::GetTopology => (ADMIN_SERVICE, "GetTopology"),
+            Self::GetTopologySpec => (ADMIN_SERVICE, "GetTopologySpec"),
             Self::GetDomain => (ADMIN_SERVICE, "GetDomain"),
             Self::ListAllocations => (ADMIN_SERVICE, "ListAllocations"),
             Self::ListReservations => (ADMIN_SERVICE, "ListReservations"),

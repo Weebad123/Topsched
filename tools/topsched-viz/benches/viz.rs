@@ -1,14 +1,23 @@
-//! How long the model takes on a large cluster.
+//! How long the model takes on a large cluster, and what a day of it
+//! weighs.
 //!
 //! `cargo bench -p topsched-viz` measures, on an HGX SuperPOD of 80
 //! scalable units — 20 480 GPUs — at 70 % occupancy with 2 000
 //! allocations:
 //!
 //! * `model/layout_new`: [`Layout::new`], once per topology;
-//! * `model/frame_build`: [`Frame::build`], once per moment shown.
+//! * `model/frame_build`: [`Frame::build`], once per moment shown;
+//! * `history/push`: [`History::push`], for every frame of a virtual
+//!   day at a frame a virtual second — 86 400 frames, a job ending
+//!   and another starting in its place every four seconds on average;
+//! * `history/memory`: what the history of that day weighs by its own
+//!   count, and how much of the day it kept under its cap;
+//! * `history/get`: [`History::get`], at 500 moments of the day.
 //!
-//! Run any other way (`cargo test --benches`), it goes through the
-//! same code once on a small cluster and measures nothing.
+//! The second group builds every frame of the day, which takes a few
+//! minutes. Run any other way (`cargo test --benches`), the benchmark
+//! goes through the same code on a small cluster for two virtual
+//! minutes and measures nothing.
 
 #![allow(missing_docs)]
 
@@ -18,7 +27,8 @@ mod cluster;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use topsched_viz::model::{Frame, JobSlots, Layout};
+use topsched_testkit::{Rng, Seed};
+use topsched_viz::model::{Frame, History, JobSlots, Layout};
 
 /// Runs `routine` `runs` times and prints the fastest, the median and
 /// the slowest.
@@ -70,4 +80,46 @@ fn main() {
         topology.gpu_count() * 7 / 10 / 4 * 4,
         "70 % of the GPUs are held"
     );
+
+    // Group 2: the history of a day.
+    let seconds = if measured { cluster::DAY_SECONDS } else { 120 };
+    let mut day = cluster::Day::new(&topology, allocations);
+    let mut slots = JobSlots::new();
+    let mut history = History::default();
+    let (mut building, mut pushing, mut slowest) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    for _ in 0..seconds {
+        let start = Instant::now();
+        let frame = Frame::build(&layout, day.next(), &mut slots);
+        building += start.elapsed();
+        let start = Instant::now();
+        black_box(history.push(frame));
+        let took = start.elapsed();
+        pushing += took;
+        slowest = slowest.max(took);
+    }
+    let frames = seconds as u32;
+    println!(
+        "{:<24} mean {:>10.3?}  max {:>10.3?}  ({seconds} frames, a virtual second apart; \
+         building them took {:.3?} each)",
+        "history/push",
+        pushing / frames,
+        slowest,
+        building / frames,
+    );
+    println!(
+        "{:<24} {:.1} MiB of a cap of {:.0} MiB: {} of {seconds} frames kept in {} keyframes, \
+         {} dropped",
+        "history/memory",
+        history.size_estimate() as f64 / 1_048_576.0,
+        history.cap_bytes as f64 / 1_048_576.0,
+        history.len(),
+        history.keyframes(),
+        history.frames_dropped(),
+    );
+    assert!(history.size_estimate() <= history.cap_bytes || history.keyframes() == 1);
+    let mut rng = Rng::new(Seed(1));
+    let (first, kept) = (history.first_index() as u64, history.len() as u64);
+    measure("history/get", 500, || {
+        history.get((first + rng.below(kept)) as usize)
+    });
 }

@@ -153,6 +153,20 @@ impl AdminService for AdminApi {
         }))
     }
 
+    async fn get_topology_spec(
+        &self,
+        request: Request<v1::GetTopologySpecRequest>,
+    ) -> Result<Response<v1::GetTopologySpecResponse>, Status> {
+        let call = Call::begin(&self.state, &request, Operation::GetTopologySpec)?;
+        let service = self.services.cluster.clone();
+        let spec = call
+            .run(move |caller| service.topology_spec(caller))
+            .await?;
+        Ok(call.respond(v1::GetTopologySpecResponse {
+            spec: Some(v1::TopologySpec::from(&spec)),
+        }))
+    }
+
     async fn get_domain(
         &self,
         request: Request<v1::GetDomainRequest>,

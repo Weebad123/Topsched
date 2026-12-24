@@ -53,6 +53,23 @@
 //! At the end the liveness invariants are held against the event log,
 //! the metrics are summed up, and the [`SimResult`] is made.
 //!
+//! # A piece at a time
+//!
+//! [`Runner::run`] does not return until the run is over. Whoever has
+//! something to do while it runs — draw the cluster, wait for a key —
+//! runs it a piece at a time instead:
+//!
+//! | | |
+//! | --- | --- |
+//! | [`Runner::advance`] | Carries out the next event. |
+//! | [`Runner::step_until`] | Runs on until a [`StepLimit`] is reached — a time, a number of events, a number of the engine's wake-ups, or the first of several — and returns a [`RunStatus`]. |
+//! | [`Runner::next_event_ms`] | When the next event is. |
+//! | [`Runner::world`] | The world as it is in between. |
+//! | [`Runner::finish`] | Ends the run where it is and makes its result. |
+//!
+//! The pieces add up to the same run: `tests/runner.rs` holds a run
+//! cut up at random against one that was not.
+//!
 //! # Cycles that are passed over
 //!
 //! The engine runs a cycle at least every
@@ -127,7 +144,11 @@ use crate::{Result, SimError};
 /// to, the decisions those committed, a sample if the event took one,
 /// and the violations found after it. A watcher sees the run and
 /// cannot change it.
-pub trait Observer {
+///
+/// A watcher is [`Send`], so that a [`Runner`] with its watchers can be
+/// handed to another thread: what a watcher shares with whoever reads
+/// it is behind an `Arc` and a lock, not an `Rc`.
+pub trait Observer: Send {
     /// An event was carried out at `time_ms`.
     fn on_event(&mut self, time_ms: u64, event: &SimEvent) {
         let _ = (time_ms, event);
@@ -262,6 +283,116 @@ impl SimResult {
             Ok(self)
         } else {
             Err(SimError::InvariantViolated(self.violations))
+        }
+    }
+}
+
+/// How far [`Runner::step_until`] may go: until the first of its
+/// limits is reached. One without limits runs to where the run stops.
+///
+/// ```
+/// use topsched_simulator::runner::StepLimit;
+///
+/// // Everything up to and at one minute, and no more than 500 events.
+/// let limit = StepLimit::time(60_000).and_events(500);
+/// assert_eq!((limit.time_ms, limit.events, limit.wakes), (Some(60_000), Some(500), None));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StepLimit {
+    /// Carry out the events at or before this time, in milliseconds
+    /// from the start, and none after it.
+    pub time_ms: Option<u64>,
+    /// Carry out at most this many events.
+    pub events: Option<u64>,
+    /// Stop once the engine has been woken this many times: each
+    /// `EngineWake` is the scheduler's turn, a cycle or one
+    /// [passed over](self#cycles-that-are-passed-over).
+    pub wakes: Option<u64>,
+}
+
+impl StepLimit {
+    /// No limit: as far as the run goes.
+    pub const NONE: Self = Self {
+        time_ms: None,
+        events: None,
+        wakes: None,
+    };
+
+    /// Every event at or before `time_ms`.
+    #[must_use]
+    pub const fn time(time_ms: u64) -> Self {
+        Self {
+            time_ms: Some(time_ms),
+            ..Self::NONE
+        }
+    }
+
+    /// The next `events` events.
+    #[must_use]
+    pub const fn events(events: u64) -> Self {
+        Self {
+            events: Some(events),
+            ..Self::NONE
+        }
+    }
+
+    /// As far as the engine's next `wakes` wake-ups, the last of them
+    /// included.
+    #[must_use]
+    pub const fn wakes(wakes: u64) -> Self {
+        Self {
+            wakes: Some(wakes),
+            ..Self::NONE
+        }
+    }
+
+    /// The limit, and no more than `events` events either.
+    #[must_use]
+    pub const fn and_events(mut self, events: u64) -> Self {
+        self.events = Some(events);
+        self
+    }
+}
+
+/// Which limit ended a [`Runner::step_until`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reached {
+    /// Every event at or before the time is carried out: the next is
+    /// later.
+    Time,
+    /// As many events as were allowed are carried out.
+    Events,
+    /// The engine was woken as often as was allowed.
+    Wakes,
+    /// The run has stopped, and will go no further.
+    Stopped(StopReason),
+}
+
+/// Where a run stands after a [`Runner::step_until`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RunStatus {
+    /// Why the call returned.
+    pub reached: Reached,
+    /// How many events the call carried out.
+    pub events: u64,
+    /// How often it woke the engine.
+    pub wakes: u64,
+    /// The time of the run: that of the last event carried out, in
+    /// milliseconds from the start.
+    pub time_ms: u64,
+    /// The time of the next event, if the run has not stopped and
+    /// there is one.
+    pub next_ms: Option<u64>,
+}
+
+impl RunStatus {
+    /// Why the run has stopped, if it has.
+    #[must_use]
+    pub const fn stopped(&self) -> Option<StopReason> {
+        match self.reached {
+            Reached::Stopped(reason) => Some(reason),
+            _ => None,
         }
     }
 }
@@ -542,6 +673,85 @@ impl Runner {
             self.stop = Some(reason);
         }
         Ok(Some((at, event)))
+    }
+
+    /// The time of the next event, in milliseconds from the start:
+    /// `None` if the run has stopped or nothing is left to happen.
+    pub fn next_event_ms(&mut self) -> Option<u64> {
+        if self.stop.is_some() {
+            return None;
+        }
+        self.world.queue.peek_time()
+    }
+
+    /// Runs on until the first of `limit`'s limits is reached, or the
+    /// run stops, and says where the run then stands: the run a piece
+    /// at a time, for a caller that has something else to do in
+    /// between — a user interface that draws the cluster as it goes.
+    ///
+    /// The pieces add up to [`run`](Self::run): however a run is cut
+    /// up, the same events are carried out in the same order, and the
+    /// run comes to the same. With a time, the events *at* that time
+    /// are carried out too, so that the world is as it is once that
+    /// moment has passed; the clock is left at the last event, and is
+    /// not moved on to the time. A limit that is already reached
+    /// carries out nothing.
+    ///
+    /// ```no_run
+    /// use topsched_simulator::runner::{Reached, Runner, StepLimit};
+    /// use topsched_simulator::scenario::Scenario;
+    ///
+    /// let scenario = Scenario::load("scenarios/nvl72-mixed.yaml")?;
+    /// let mut runner = Runner::new(scenario)?;
+    /// let mut second = 0;
+    /// loop {
+    ///     // A virtual second at a time, 1 000 events at most.
+    ///     second += 1;
+    ///     let status = runner.step_until(StepLimit::time(second * 1_000).and_events(1_000))?;
+    ///     println!("{} ms: {} allocations", status.time_ms, runner.world().allocations().count());
+    ///     if let Reached::Stopped(why) = status.reached {
+    ///         println!("stopped: {}", why.as_str());
+    ///         break;
+    ///     }
+    /// }
+    /// let result = runner.finish()?;
+    /// # Ok::<(), topsched_simulator::SimError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`advance`](Self::advance).
+    pub fn step_until(&mut self, limit: StepLimit) -> Result<RunStatus> {
+        let (mut events, mut wakes) = (0_u64, 0_u64);
+        let reached = loop {
+            if let Some(reason) = self.stop {
+                break Reached::Stopped(reason);
+            }
+            if limit.events.is_some_and(|most| events >= most) {
+                break Reached::Events;
+            }
+            if limit.wakes.is_some_and(|most| wakes >= most) {
+                break Reached::Wakes;
+            }
+            if let (Some(until), Some(next)) = (limit.time_ms, self.world.queue.peek_time()) {
+                if next > until {
+                    break Reached::Time;
+                }
+            }
+            // If nothing was left to happen the run has stopped, and
+            // the next turn says so.
+            if let Some((_, event)) = self.advance()? {
+                events += 1;
+                wakes += u64::from(matches!(event, SimEvent::EngineWake));
+            }
+        };
+        Ok(RunStatus {
+            reached,
+            events,
+            wakes,
+            time_ms: self.world.now_ms(),
+            next_ms: self.next_event_ms(),
+        })
     }
 
     /// Tells the observers of an event and of what it led to.

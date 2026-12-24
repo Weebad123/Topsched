@@ -72,6 +72,7 @@ use tracing::{Instrument, Span};
 
 use topsched_engine::topsched_core::cycle::Signal;
 use topsched_engine::topsched_core::prelude::{DecisionRecord, Notice};
+use topsched_engine::topsched_core::topology::TopologySpec;
 use topsched_engine::NoticeId;
 use topsched_model::allocation::{Allocation, AllocationState};
 use topsched_model::error::ModelError;
@@ -649,6 +650,12 @@ struct TopologyPage {
     next_page_token: Option<String>,
 }
 
+/// The topology's spec, as stored.
+#[derive(Serialize)]
+struct StoredTopology {
+    spec: TopologySpec,
+}
+
 /// One page of allocations.
 #[derive(Serialize)]
 struct AllocationList {
@@ -1125,6 +1132,20 @@ handler!(
                 next_page_token: page.next_token,
             },
         ))
+    }
+);
+
+handler!(
+    /// `GET /v1/admin/topology/spec`
+    topology_spec,
+    Operation::GetTopologySpec,
+    |api, call, input| {
+        input.query().finish()?;
+        let service = api.services.cluster.clone();
+        let spec = call
+            .run(move |caller| service.topology_spec(caller))
+            .await?;
+        Ok(json(StatusCode::OK, &StoredTopology { spec }))
     }
 );
 

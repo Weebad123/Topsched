@@ -12,6 +12,15 @@ publish.workspace = true
 # says what a record means for a GPU, and the decision records behind
 # a placement.
 topsched-core = { path = "../../core/topsched-core" }
+# The simulator a simulation or a replay is watched through: its
+# runner, stepped a piece at a time, its scenarios and its replay
+# files.
+topsched-simulator = { path = "../../simulation/topsched-simulator" }
+# The typed client a live server is followed through, and the engine's
+# mirror a simulated cluster is read from.
+topsched-runtime = { path = "../../runtime/topsched-runtime", features = ["client"] }
+# The live feed's own runtime, on its own thread.
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
 # Frames and their rows are exported, and kept as history.
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
@@ -27,8 +36,13 @@ tui = []
 # and the property harness.
 topsched-testkit = { path = "../../simulation/topsched-testkit" }
 serde_json = "1"
+# The server the live feed's test follows: store, engine and API on
+# loopback sockets, with an agent beside them.
+topsched-runtime = { path = "../../runtime/topsched-runtime", features = ["client", "embedded", "testing"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time"] }
 
-# How long laying a cluster out and building a frame of it take.
+# How long laying a cluster out and building a frame of it take, and
+# what a day of frames weighs in a history.
 [[bench]]
 name = "viz"
 harness = false

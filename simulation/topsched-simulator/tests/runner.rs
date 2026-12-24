@@ -6,10 +6,9 @@
 //! interval and runs that pass over the cycles with nothing to decide
 //! are held against each other event by event.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -17,7 +16,7 @@ use topsched_simulator::events::{EventClass, SimEvent};
 use topsched_simulator::metrics::Sample;
 use topsched_simulator::replay::{ReplayFile, Replayer};
 use topsched_simulator::report::SimReport;
-use topsched_simulator::runner::{Observer, Runner, SimResult, StopReason};
+use topsched_simulator::runner::{Observer, Reached, Runner, SimResult, StepLimit, StopReason};
 use topsched_simulator::scenario::Scenario;
 use topsched_simulator::topsched_core::cycle::{DecisionKind, DecisionRecord};
 use topsched_simulator::topsched_core::model::allocation::AllocationState;
@@ -85,37 +84,37 @@ struct Seen {
     calls: String,
 }
 
-struct Watcher(Rc<RefCell<Seen>>);
+struct Watcher(Arc<Mutex<Seen>>);
 
 impl Observer for Watcher {
     fn on_event(&mut self, time_ms: u64, event: &SimEvent) {
-        let mut seen = self.0.borrow_mut();
+        let mut seen = self.0.lock().unwrap();
         seen.events.push((time_ms, event.class()));
         seen.calls.push('e');
     }
 
     fn on_step(&mut self, _time_ms: u64, report: &StepReport) {
-        let mut seen = self.0.borrow_mut();
+        let mut seen = self.0.lock().unwrap();
         seen.steps += 1;
         seen.cycles += u64::from(report.ran_cycle);
         seen.calls.push('s');
     }
 
     fn on_decision(&mut self, record: &DecisionRecord) {
-        let mut seen = self.0.borrow_mut();
+        let mut seen = self.0.lock().unwrap();
         seen.decisions.push((record.kind, record.workload.clone()));
         seen.calls.push('d');
     }
 
     fn on_sample(&mut self, time_ms: u64, sample: &Sample) {
-        let mut seen = self.0.borrow_mut();
+        let mut seen = self.0.lock().unwrap();
         assert_eq!(time_ms, sample.at_ms);
         seen.samples.push(sample.clone());
         seen.calls.push('m');
     }
 
     fn on_violation(&mut self, violation: &Violation) {
-        let mut seen = self.0.borrow_mut();
+        let mut seen = self.0.lock().unwrap();
         seen.violations.push(violation.clone());
         seen.calls.push('v');
     }
@@ -128,8 +127,8 @@ impl Observer for Idle {}
 #[test]
 fn a_run_is_carried_out_in_order_and_its_watchers_see_all_of_it() {
     let scenario = scenario(11, 2, 120, "");
-    let seen = Rc::new(RefCell::new(Seen::default()));
-    let again = Rc::new(RefCell::new(Seen::default()));
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let again = Arc::new(Mutex::new(Seen::default()));
     let result = Runner::new(scenario.clone())
         .unwrap()
         .observer(Box::new(Watcher(seen.clone())))
@@ -137,7 +136,7 @@ fn a_run_is_carried_out_in_order_and_its_watchers_see_all_of_it() {
         .observer(Box::new(Watcher(again.clone())))
         .run()
         .unwrap();
-    let seen = seen.borrow();
+    let seen = seen.lock().unwrap();
 
     // Every event, in the order of time, and within a millisecond in
     // the order of the classes — but for what an event of the
@@ -196,7 +195,7 @@ fn a_run_is_carried_out_in_order_and_its_watchers_see_all_of_it() {
     assert!(seen.violations.is_empty());
 
     // The second watcher saw the same, and watching changes nothing.
-    let again = again.borrow();
+    let again = again.lock().unwrap();
     assert_eq!(again.calls, seen.calls);
     let unwatched = Runner::new(scenario).unwrap().run().unwrap();
     assert_eq!(strip(&unwatched), strip(&result));
@@ -418,7 +417,7 @@ fn a_violation_is_reported_once_and_stops_a_run_that_fails_fast() {
 
     // Failing fast, the run stops at the check that found the first,
     // and its watchers are told.
-    let seen = Rc::new(RefCell::new(Seen::default()));
+    let seen = Arc::new(Mutex::new(Seen::default()));
     let fast = Runner::new(with_spares(seed, "").tap(|s| s.invariants.fail_fast = true))
         .unwrap()
         .observer(Box::new(Watcher(seen.clone())))
@@ -429,8 +428,8 @@ fn a_violation_is_reported_once_and_stops_a_run_that_fails_fast() {
     assert_eq!(fast.end_ms, at.time_ms);
     assert!(fast.end_ms < 4 * HOUR_MS);
     assert_eq!(fast.violations.first(), Some(&first));
-    assert_eq!(seen.borrow().violations, fast.violations);
-    assert!(seen.borrow().calls.ends_with('v'));
+    assert_eq!(seen.lock().unwrap().violations, fast.violations);
+    assert!(seen.lock().unwrap().calls.ends_with('v'));
     assert!(fast.summary.conservation.holds());
 
     // And the replay of the run stops where the violation was found,
@@ -937,4 +936,78 @@ fn a_report_is_written_three_ways_and_in_integers() {
         .unwrap_err();
     assert!(matches!(error, SimError::Io(_)), "{error}");
     let _ = Seed::new(0);
+}
+
+// ---------------------------------------------------------------------
+// A piece at a time
+// ---------------------------------------------------------------------
+
+/// A run cut into pieces — by time, by events, by the engine's
+/// wake-ups, at random — is the run that was not cut: the same events,
+/// the same log, the same checkpoints, the same summary.
+#[test]
+fn a_run_stepped_a_piece_at_a_time_is_the_run() {
+    let scenario = scenario(23, 1, 90, "");
+    let whole = Runner::new(scenario.clone()).unwrap().run().unwrap();
+
+    let mut rng = topsched_testkit::Rng::new(Seed(7));
+    let mut runner = Runner::new(scenario).unwrap();
+    let (mut events, mut wakes, mut pieces) = (0, 0, 0);
+    let stop = loop {
+        let before = runner.world().now_ms();
+        let limit = match rng.below(4) {
+            0 => StepLimit::time(before + rng.below(120_000)),
+            1 => StepLimit::events(rng.below(40)),
+            2 => StepLimit::wakes(1 + rng.below(3)),
+            _ => StepLimit::time(before + rng.below(600_000)).and_events(1 + rng.below(25)),
+        };
+        let status = runner.step_until(limit).unwrap();
+        pieces += 1;
+        events += status.events;
+        wakes += status.wakes;
+        assert_eq!(status.time_ms, runner.world().now_ms());
+        assert_eq!(runner.events(), events);
+        // No limit is passed.
+        assert!(limit.events.is_none_or(|most| status.events <= most));
+        assert!(limit.wakes.is_none_or(|most| status.wakes <= most));
+        if let Some(until) = limit.time_ms {
+            assert!(
+                status.time_ms <= until.max(before),
+                "{status:?} past {until}"
+            );
+        }
+        match status.reached {
+            // Everything at or before the time is done: what comes
+            // next is later.
+            Reached::Time => {
+                let until = limit.time_ms.unwrap();
+                assert!(status.next_ms.is_none_or(|next| next > until));
+            }
+            Reached::Events => assert_eq!(Some(status.events), limit.events),
+            Reached::Wakes => assert_eq!(Some(status.wakes), limit.wakes),
+            Reached::Stopped(reason) => {
+                assert_eq!((status.next_ms, runner.stopped()), (None, Some(reason)));
+                break reason;
+            }
+        }
+    };
+    assert!(pieces > 20, "only {pieces} pieces");
+    // Stopped, it goes no further.
+    let after = runner.step_until(StepLimit::NONE).unwrap();
+    assert_eq!((after.events, after.reached), (0, Reached::Stopped(stop)));
+    assert_eq!(runner.next_event_ms(), None);
+
+    let stepped = runner.finish().unwrap();
+    assert_eq!(stepped.stop, whole.stop);
+    assert_eq!(
+        (events, stepped.event_count),
+        (whole.event_count, whole.event_count)
+    );
+    assert!(wakes > 0);
+    assert_eq!(stepped.end_ms, whole.end_ms);
+    assert_eq!(stepped.checkpoints, whole.checkpoints);
+    assert_eq!(stepped.summary, whole.summary);
+    assert_eq!(stepped.series, whole.series);
+    assert_eq!(stepped.outcomes, whole.outcomes);
+    assert_eq!(stepped.event_log, whole.event_log);
 }

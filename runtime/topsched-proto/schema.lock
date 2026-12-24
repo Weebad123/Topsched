@@ -779,3 +779,8 @@ rpc	.topsched.v1.SchedulerService.GetClusterStatus	.topsched.v1.GetClusterStatus
 rpc	.topsched.v1.SchedulerService.WatchNotices	.topsched.v1.WatchNoticesRequest	.topsched.v1.WatchNoticesResponse	server-streaming
 rpc	.topsched.v1.SchedulerService.WatchDecisions	.topsched.v1.WatchDecisionsRequest	.topsched.v1.WatchDecisionsResponse	server-streaming
 field	.topsched.v1.WatchDecisionsRequest.from_cycle	2	optional	uint64	-
+message	.topsched.v1.GetTopologySpecRequest	topsched/v1/admin.proto
+message	.topsched.v1.GetTopologySpecResponse	topsched/v1/admin.proto
+field	.topsched.v1.GetTopologySpecResponse.spec	1	singular	message .topsched.v1.TopologySpec	-
+rpc	.topsched.v1.AdminService.GetTopologySpec	.topsched.v1.GetTopologySpecRequest	.topsched.v1.GetTopologySpecResponse	unary
+field	.topsched.v1.PageInfo.revision	3	optional	uint64	-

@@ -2480,7 +2480,10 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "topsched-core",
+ "topsched-runtime",
+ "topsched-simulator",
  "topsched-testkit",
 ]
 

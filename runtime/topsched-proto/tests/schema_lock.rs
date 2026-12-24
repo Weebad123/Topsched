@@ -184,6 +184,7 @@ fn the_lock_records_both_services_and_every_rpc_as_published() {
             &[
                 ("Bootstrap", "unary"),
                 ("GetTopology", "unary"),
+                ("GetTopologySpec", "unary"),
                 ("GetDomain", "unary"),
                 ("ListAllocations", "unary"),
                 ("ListReservations", "unary"),

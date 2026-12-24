@@ -380,6 +380,32 @@ async fn only_the_leader_runs_a_cycle_when_asked() {
 }
 
 // ---------------------------------------------------------------------
+// The topology's spec
+// ---------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_topology_spec_reads_as_bootstrapped_and_builds_the_servers_topology() {
+    use topsched_api::topsched_engine::topsched_core::topology::loader::from_spec;
+
+    let h = Harness::start("node-a");
+    h.lead().await;
+    let spec = h.services.cluster.topology_spec(&admin()).unwrap();
+    assert_eq!(spec, common::topology_spec());
+    // Built again, it is the topology the server schedules: every
+    // element under the same ID.
+    let built = from_spec(&spec).unwrap();
+    let view = h.state.view();
+    assert_eq!(format!("{built:?}"), format!("{:?}", view.topology));
+    // The administrator's alone, as every call of the service.
+    for who in [user(), viewer()] {
+        assert!(matches!(
+            h.services.cluster.topology_spec(&who),
+            Err(ApiError::PermissionDenied { .. })
+        ));
+    }
+}
+
+// ---------------------------------------------------------------------
 // The policy
 // ---------------------------------------------------------------------
 

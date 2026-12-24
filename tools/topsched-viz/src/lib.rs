@@ -24,7 +24,7 @@
 //!
 //! | Module | Contents |
 //! | --- | --- |
-//! | [`model`] | [`Layout`](model::Layout): where each part of a cluster goes on screen. [`Frame`](model::Frame): what each cell shows at one moment, built from a [`FrameInput`](model::FrameInput). |
+//! | [`model`] | [`Layout`](model::Layout): where each part of a cluster goes on screen. [`Frame`](model::Frame): what each cell shows at one moment, built from a [`FrameInput`](model::FrameInput). The three sources, each a [`FrameSource`](model::FrameSource): [`SimFeed`](model::SimFeed), [`ReplayFeed`](model::ReplayFeed) and [`LiveFeed`](model::LiveFeed). [`History`](model::History): the frames of a session, kept to go back to. |
 //!
 //! # Errors
 //!
@@ -39,6 +39,8 @@
 use thiserror::Error;
 
 pub use topsched_core;
+pub use topsched_runtime;
+pub use topsched_simulator;
 
 pub mod model;
 // Coming next: `export`, and `tui` behind the feature "tui".
@@ -77,12 +79,36 @@ impl From<std::io::Error> for VizError {
     }
 }
 
+impl From<topsched_simulator::SimError> for VizError {
+    /// The simulator's error, as its text: [`VizError::Sim`].
+    fn from(error: topsched_simulator::SimError) -> Self {
+        Self::Sim(error.to_string())
+    }
+}
+
+impl From<topsched_runtime::client::ClientError> for VizError {
+    /// The client's error, as its text: [`VizError::Client`].
+    fn from(error: topsched_runtime::client::ClientError) -> Self {
+        Self::Client(error.to_string())
+    }
+}
+
 /// The result of a visualisation operation.
 pub type Result<T> = core::result::Result<T, VizError>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_errors_of_the_sources_become_the_crates_own() {
+        let sim = topsched_simulator::SimError::scenario("seed", "must be a number");
+        let text = sim.to_string();
+        assert_eq!(VizError::from(sim), VizError::Sim(text));
+        let client = topsched_runtime::client::ClientError::Unavailable("gone".into());
+        let text = client.to_string();
+        assert_eq!(VizError::from(client), VizError::Client(text));
+    }
 
     #[test]
     fn errors_say_what_went_wrong() {

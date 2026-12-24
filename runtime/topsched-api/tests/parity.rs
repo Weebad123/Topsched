@@ -1772,6 +1772,7 @@ enum Op {
     WatchDecisions,
     Bootstrap,
     Topology,
+    TopologySpec,
     Domain,
     Allocations,
     Reservations,
@@ -1783,7 +1784,7 @@ enum Op {
     SetPolicy,
 }
 
-const OPS: [Op; 22] = [
+const OPS: [Op; 23] = [
     Op::Submit,
     Op::Withdraw,
     Op::Get,
@@ -1797,6 +1798,7 @@ const OPS: [Op; 22] = [
     Op::WatchDecisions,
     Op::Bootstrap,
     Op::Topology,
+    Op::TopologySpec,
     Op::Domain,
     Op::Allocations,
     Op::Reservations,
@@ -1864,6 +1866,7 @@ fn rest_request(op: Op, tag: &str) -> Req {
         Op::WatchDecisions => get("/v1/decisions/stream"),
         Op::Bootstrap => post("/v1/admin/bootstrap").json(&bootstrap_parts().0),
         Op::Topology => get("/v1/admin/topology"),
+        Op::TopologySpec => get("/v1/admin/topology/spec"),
         Op::Domain => get("/v1/admin/domains/0"),
         Op::Allocations => get("/v1/admin/allocations"),
         Op::Reservations => get("/v1/admin/reservations"),
@@ -1949,6 +1952,10 @@ async fn grpc_call(op: Op, tag: &str, s: &mut Scheduler, a: &mut Admin) -> Resul
         Op::Bootstrap => a.bootstrap(bootstrap_parts().1).await.map(drop),
         Op::Topology => a
             .get_topology(v1::GetTopologyRequest::default())
+            .await
+            .map(drop),
+        Op::TopologySpec => a
+            .get_topology_spec(v1::GetTopologySpecRequest {})
             .await
             .map(drop),
         Op::Domain => a
@@ -2074,9 +2081,9 @@ async fn authorization_agrees() {
         }
     }
     // The same on both, and what the rules say: an administrator may do
-    // all 22; a user of this tenant all but the 11 of the administrator;
+    // all 23; a user of this tenant all but the 12 of the administrator;
     // a viewer and a user of another tenant only the 8 reads.
-    assert_eq!(allowed, 22 + 11 + 11 + 8 + 8);
+    assert_eq!(allowed, 23 + 11 + 11 + 8 + 8);
     assert_eq!(
         refused,
         BTreeSet::from(["PERMISSION_DENIED".to_owned(), "UNAUTHENTICATED".to_owned()])

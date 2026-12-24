@@ -59,6 +59,15 @@ message GetTopologyResponse {
   PageInfo page = 3;
 }
 
+// The request of `GetTopologySpec`.
+message GetTopologySpecRequest {}
+
+// The response of `GetTopologySpec`.
+message GetTopologySpecResponse {
+  // The spec the topology was bootstrapped from, as it is stored.
+  TopologySpec spec = 1;
+}
+
 // The request of `GetDomain`.
 message GetDomainRequest {
   // The domain to describe.
@@ -266,6 +275,10 @@ service AdminService {
   rpc Bootstrap(BootstrapRequest) returns (BootstrapResponse);
   // Returns the topology at a glance and its domains, a page at a time.
   rpc GetTopology(GetTopologyRequest) returns (GetTopologyResponse);
+  // The spec the topology was bootstrapped from: what it takes to build
+  // the whole topology again, with every node, GPU, NIC, switch and
+  // link under the ID the server knows it by.
+  rpc GetTopologySpec(GetTopologySpecRequest) returns (GetTopologySpecResponse);
   // Describes one domain: what is inside it, what leaves it, what is free.
   rpc GetDomain(GetDomainRequest) returns (GetDomainResponse);
   // Lists allocations, a page at a time.

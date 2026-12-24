@@ -572,7 +572,7 @@ fn removing_or_moving_a_real_service_is_refused() {
         report.violations[0],
         "service topsched.v1.AdminService was deleted or renamed"
     );
-    assert_eq!(report.violations.len(), 13, "{:#?}", report.violations);
+    assert_eq!(report.violations.len(), 14, "{:#?}", report.violations);
     assert!(report.violations[1..]
         .iter()
         .all(|line| line.starts_with("RPC topsched.v1.AdminService.")

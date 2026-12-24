@@ -275,9 +275,10 @@ const SCHEDULER_READS: [Operation; 8] = [
     Operation::WatchDecisions,
 ];
 
-const ADMIN_OPERATIONS: [Operation; 12] = [
+const ADMIN_OPERATIONS: [Operation; 13] = [
     Operation::Bootstrap,
     Operation::GetTopology,
+    Operation::GetTopologySpec,
     Operation::GetDomain,
     Operation::ListAllocations,
     Operation::ListReservations,
@@ -323,11 +324,11 @@ fn rpcs_of(file: &str) -> Vec<String> {
 fn there_is_one_operation_for_every_rpc_and_two_more() {
     let all: BTreeSet<Operation> = Operation::ALL.into_iter().collect();
     assert_eq!(all.len(), Operation::ALL.len(), "an operation twice");
-    assert_eq!(all.len(), 25);
+    assert_eq!(all.len(), 26);
 
     for (service, file, count) in [
         (SCHEDULER_SERVICE, "scheduler.proto", 11),
-        (ADMIN_SERVICE, "admin.proto", 12),
+        (ADMIN_SERVICE, "admin.proto", 13),
     ] {
         let schema = rpcs_of(file);
         assert_eq!(schema.len(), count, "{schema:?}");
@@ -418,10 +419,10 @@ fn the_whole_matrix_of_roles_and_operations() {
             }
         }
     }
-    // Counted by hand: an admin may do all 25; a user may not do the 12
+    // Counted by hand: an admin may do all 26; a user may not do the 13
     // admin operations; a viewer may do neither those nor the 3 writes.
-    assert_eq!(allowed, 2 * (25 + 13 + 10));
-    assert_eq!(denied, 2 * (12 + 15));
+    assert_eq!(allowed, 2 * (26 + 13 + 10));
+    assert_eq!(denied, 2 * (13 + 16));
 }
 
 #[test]

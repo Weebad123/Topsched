@@ -109,6 +109,7 @@ use topsched_engine::topsched_core::model::topology::{Domain, TopologyLevel};
 use topsched_engine::topsched_core::prelude::{
     DecisionRecord, DomainId, Notice, QueueId, Revision, Signal, Workload, WorkloadId,
 };
+use topsched_engine::topsched_core::topology::TopologySpec;
 use topsched_engine::NoticeId;
 use topsched_proto::convert::req;
 use topsched_proto::v1;
@@ -486,11 +487,16 @@ fn page_request(query: PageQuery) -> Option<v1::PageRequest> {
 }
 
 fn page_of<T>(items: Vec<T>, info: Option<v1::PageInfo>) -> Page<T> {
+    let revision = info
+        .as_ref()
+        .and_then(|info| info.revision)
+        .map(Revision::new);
     Page {
         items,
         next_token: info
             .map(|info| info.next_page_token)
             .filter(|token| !token.is_empty()),
+        revision,
     }
 }
 
@@ -1017,6 +1023,32 @@ impl RuntimeClient {
                 Ok(page_of(decode_all(answer.domains, "domains")?, answer.page))
             })
         })
+    }
+
+    /// The spec the server's topology was bootstrapped from, as it is
+    /// stored. Building it —
+    /// [`from_spec`](topsched_engine::topsched_core::topology::loader::from_spec)
+    /// — gives the topology the server schedules, with every node,
+    /// GPU, NIC, switch and link under the ID the server knows it by:
+    /// what a client needs to make sense of the GPUs and NICs an
+    /// allocation names, and what the listing of
+    /// [domains](Self::topology) does not have.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] if the server's store holds no
+    /// topology; [`ClientError::Decode`] if the spec cannot be read.
+    pub async fn topology_spec(&self) -> Result<TopologySpec, ClientError> {
+        let request = v1::GetTopologySpecRequest {};
+        let answer = call!(
+            self,
+            Operation::GetTopologySpec,
+            admin.get_topology_spec(request)
+        )?;
+        let spec = req(answer.spec, "spec").map_err(ClientError::Decode)?;
+        TopologySpec::try_from(spec)
+            .at("spec")
+            .map_err(ClientError::Decode)
     }
 
     /// Domain `id`: what is under it, what leaves it, what is free.

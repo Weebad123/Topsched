@@ -9,12 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use topsched_engine::lifecycle_driver::TOPOLOGY_NAME;
 use topsched_engine::topsched_core::admission::aging::effective_priority;
 use topsched_engine::topsched_core::admission::fairshare::standing_bp;
 use topsched_engine::topsched_core::admission::ordering::OrderedQueues;
 use topsched_engine::topsched_core::admission::GpuDemand;
 use topsched_engine::topsched_core::prelude::Topology;
-use topsched_engine::topsched_store::keys::KeyKind;
+use topsched_engine::topsched_core::topology::TopologySpec;
+use topsched_engine::topsched_store::keys::{Key, KeyKind};
 use topsched_engine::{EngineStatus, Mirror, WorkloadStatus};
 use topsched_model::allocation::{Allocation, AllocationState};
 use topsched_model::gpu::GpuModel;
@@ -367,6 +369,27 @@ impl ClusterService {
             view.revision(),
         )?;
         Ok((TopologySummary::of(topology), page))
+    }
+
+    /// The spec the topology was bootstrapped from, as the store holds
+    /// it. Building it gives the
+    /// topology the server schedules, every element under the same ID,
+    /// which the listing of domains alone does not: it has no nodes,
+    /// NICs, switches or links.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::NotFound`] if the store holds no topology.
+    pub fn topology_spec(&self, caller: &Caller) -> Result<TopologySpec, ApiError> {
+        caller.authorize(Operation::GetTopologySpec, None)?;
+        let key = Key::topology(TOPOLOGY_NAME)
+            .map_err(|error| ApiError::internal(&error, caller.rid()))?;
+        self.state
+            .typed
+            .get_typed::<TopologySpec>(&key)
+            .map_err(|error| ApiError::from_store(error, caller.rid()))?
+            .map(|stored| stored.value)
+            .ok_or_else(|| ApiError::not_found("topology", TOPOLOGY_NAME))
     }
 
     /// Domain `id`, what is under it and what leaves it.

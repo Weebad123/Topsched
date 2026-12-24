@@ -6,7 +6,17 @@
 //! | [`FrameInput`] | Everything a frame is made of, whatever it came from. |
 //! | [`Frame`] | What every cell shows at one moment: a [`CellState`] per GPU, a [`DomainAggregate`] per NVLink domain, and the rows of the queues, the waiting workloads and the event log. |
 //! | [`JobSlots`] | The small, stable number each workload is coloured by. |
-//! | [`FrameDiff`] | What changed between two frames. |
+//! | [`FrameDiff`] | What changed between two frames, and what it changed to. |
+//! | [`FrameSource`] | Where inputs come from, a moment at a time: a simulation as it runs ([`SimFeed`]), a recorded simulation run again ([`ReplayFeed`]), or a live server ([`LiveFeed`]). See [`feed`]. |
+//! | [`History`] | The frames of a session, kept to go back to: a keyframe every so often and the differences between, under a cap on what it may weigh. See [`history`]. |
+//!
+//! Between a source and the screen:
+//!
+//! ```text
+//! SimFeed ──┐                                         ┌── History (to go back)
+//! ReplayFeed ├─ FrameSource::poll ─▶ FrameInput ─▶ Frame::build ─▶ Frame ─▶ what is drawn
+//! LiveFeed ──┘                              Layout ───┘
+//! ```
 //!
 //! # The boundary
 //!
@@ -48,8 +58,15 @@
 //! assert!(frame.cells.iter().all(|cell| *cell == CellState::Free));
 //! ```
 
+pub mod feed;
 pub mod frame;
+pub mod history;
 pub mod layout;
+
+pub use self::feed::{
+    ControlCmd, FrameSource, Gap, GapStream, LiveFeed, LiveFeedConfig, PollBudget, ReplayFeed,
+    SimCollector, SimFeed, SourceControls, SourceStatus, SourceUpdate, Speed, StepKind,
+};
 
 pub use self::frame::{
     CellChange, CellState, DomainAggregate, DomainDetail, EventKind, EventRow, EventsDiff, Frame,
@@ -57,6 +74,7 @@ pub use self::frame::{
     RowsDiff, StateCounts, SummaryRow, WorkloadDetail, WorkloadPresence, MAX_RECENT_EVENTS,
     MAX_SLOTS, OTHER_SLOT,
 };
+pub use self::history::{History, DEFAULT_CAP_BYTES, DEFAULT_KEYFRAME_EVERY};
 pub use self::layout::{
     Block, CellPos, CellTarget, GroupBox, Label, Layout, Zoom, ZoomLayout, WIDTH_BUCKET,
 };

@@ -98,6 +98,7 @@ fn page_of<T: Clone>(
         v1::PageInfo {
             next_page_token: next,
             total: Some(items.len() as u64),
+            revision: None,
         },
     ))
 }
@@ -579,6 +580,21 @@ impl AdminService for Fake {
             summary: Some(summary(&state.domains)),
             domains,
             page: Some(page),
+        }))
+    }
+
+    async fn get_topology_spec(
+        &self,
+        _: Request<v1::GetTopologySpecRequest>,
+    ) -> Result<Response<v1::GetTopologySpecResponse>, Status> {
+        let state = self.state.lock().unwrap();
+        let spec = state
+            .bootstrap
+            .as_ref()
+            .and_then(|bootstrap| bootstrap.topology.clone())
+            .ok_or_else(|| refuse(v1::ErrorCode::NotFound, "", "no topology is stored"))?;
+        Ok(Response::new(v1::GetTopologySpecResponse {
+            spec: Some(spec),
         }))
     }
 
@@ -1580,6 +1596,15 @@ async fn every_rpc_of_both_services_goes_from_a_generated_client_to_a_generated_
     assert_eq!(whole.domains.len(), 3);
     assert_eq!(whole.domains[0].parent_id, None);
 
+    // --- AdminService.GetTopologySpec: the spec as it was bootstrapped.
+    let stored = admin
+        .get_topology_spec(v1::GetTopologySpecRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(stored.spec, bootstrap_request().topology);
+    assert!(stored.spec.is_some());
+
     // --- AdminService.GetDomain: domain 0, whose ID is the default value.
     let site = admin
         .get_domain(v1::GetDomainRequest { domain_id: 0 })
@@ -1807,7 +1832,7 @@ async fn every_rpc_of_both_services_goes_from_a_generated_client_to_a_generated_
     // gives it, and nothing else was.
     let called: BTreeSet<String> = paths.lock().unwrap().iter().cloned().collect();
     let declared = rpc_paths();
-    assert_eq!(declared.len(), 23);
+    assert_eq!(declared.len(), 24);
     assert_eq!(called, declared);
 }
 
@@ -2082,6 +2107,7 @@ fn the_generated_services_are_the_descriptors() {
         [
             "Bootstrap",
             "GetTopology",
+            "GetTopologySpec",
             "GetDomain",
             "ListAllocations",
             "ListReservations",

@@ -22,6 +22,7 @@
 //! | --- | --- | --- |
 //! | `POST /v1/admin/bootstrap` | Writes what a cluster needs to start. | 200 `{ revision, changed }` |
 //! | `GET /v1/admin/topology?level=&page_size=&page_token=` | Lists domains. | 200 `{ summary, domains, next_page_token? }` |
+//! | `GET /v1/admin/topology/spec` | Returns the spec the topology was bootstrapped from, as stored. | 200 `{ spec }` |
 //! | `GET /v1/admin/domains/{id}` | Describes a domain. | 200 |
 //! | `GET /v1/admin/allocations?state=&workload=&page_size=&page_token=` | Lists allocations. | 200 `{ allocations, next_page_token? }` |
 //! | `GET /v1/admin/reservations?state=&workload=&page_size=&page_token=` | Lists reservations. | 200 `{ reservations, next_page_token? }` |
@@ -82,6 +83,7 @@ pub fn unary(metrics_path: &str) -> Router<Rest> {
         // The administrator.
         .route("/v1/admin/bootstrap", post(h::bootstrap))
         .route("/v1/admin/topology", get(h::topology))
+        .route("/v1/admin/topology/spec", get(h::topology_spec))
         .route("/v1/admin/domains/{id}", get(h::domain))
         .route("/v1/admin/allocations", get(h::allocations))
         .route("/v1/admin/reservations", get(h::reservations))

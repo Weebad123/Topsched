@@ -913,6 +913,14 @@ async fn topology_domains_allocations_and_reservations() {
     .unwrap()
     .into_inner();
     assert_eq!(first.allocations.len(), 3);
+    // A listing says the revision of the store it is read at: the
+    // store's own when its first page is read.
+    let read_at = first.page.as_ref().unwrap().revision;
+    assert_eq!(read_at, Some(h.store.current_revision().get()));
+    // The store moves on; the pages that follow are still read at
+    // the revision of the first, and say so.
+    user.submit_workload(submit(&job("later", 2))).await.unwrap();
+    assert!(h.store.current_revision().get() > read_at.unwrap());
     let rest = list(v1::ListAllocationsRequest {
         page: page(3, &first.page.unwrap().next_page_token),
         ..Default::default()
@@ -921,6 +929,13 @@ async fn topology_domains_allocations_and_reservations() {
     .unwrap()
     .into_inner();
     assert_eq!(rest.allocations.len(), 1);
+    assert_eq!(rest.page.as_ref().unwrap().revision, read_at);
+    // A listing begun now is of now.
+    let fresh = list(v1::ListAllocationsRequest::default())
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(fresh.page.unwrap().revision > read_at);
     let of_w2 = list(v1::ListAllocationsRequest {
         workload_id: Some("w2".into()),
         states: vec![v1::AllocationState::Committed as i32],
@@ -1330,6 +1345,13 @@ async fn every_admin_rpc(client: &mut Admin) -> Vec<(&'static str, Result<(), St
                 .map(|_| ()),
         ),
         (
+            "GetTopologySpec",
+            client
+                .get_topology_spec(v1::GetTopologySpecRequest {})
+                .await
+                .map(|_| ()),
+        ),
+        (
             "GetDomain",
             client
                 .get_domain(v1::GetDomainRequest { domain_id: 0 })
@@ -1439,7 +1461,7 @@ async fn every_rpc_needs_a_token_and_the_role_its_operation_asks_for() {
             assert_eq!(status.code(), Code::Unauthenticated, "{rpc}: {status:?}");
         }
         let results = every_admin_rpc(&mut served.admin(token).await).await;
-        assert_eq!(results.len(), 12);
+        assert_eq!(results.len(), 13);
         for (rpc, result) in results {
             let status = result.expect_err(rpc);
             assert_eq!(status.code(), Code::Unauthenticated, "{rpc}: {status:?}");

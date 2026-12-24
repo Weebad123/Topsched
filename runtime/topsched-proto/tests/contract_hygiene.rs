@@ -245,7 +245,7 @@ fn each_service_has_a_file_of_its_own_named_after_it() {
             );
         }
     }
-    assert_eq!(api.rpcs.len(), 23);
+    assert_eq!(api.rpcs.len(), 24);
     assert_eq!(
         api.rpcs
             .iter()
@@ -258,7 +258,7 @@ fn each_service_has_a_file_of_its_own_named_after_it() {
             .iter()
             .filter(|rpc| rpc.service == "AdminService")
             .count(),
-        12
+        13
     );
     // No RPC name is used twice, in one service or across the two: the
     // messages are named after the RPC alone.
@@ -294,7 +294,7 @@ fn every_rpc_has_a_request_and_a_response_no_other_rpc_and_no_message_uses() {
         .map(|m| m.name.clone())
         .collect();
     assert_eq!(named, owned.keys().cloned().collect::<BTreeSet<_>>());
-    assert_eq!(owned.len(), 46);
+    assert_eq!(owned.len(), 48);
     // A request or a response is the outermost message of a call: no
     // message holds one.
     for message in &api.messages {
@@ -775,6 +775,7 @@ fn the_empty_messages_are_the_ones_with_nothing_to_say() {
             "GetClusterStatusRequest",
             "GetMetricsRequest",
             "GetPolicyRequest",
+            "GetTopologySpecRequest",
             "TriggerCycleRequest",
             // Responses of deferrals.
             "PushSignalResponse",

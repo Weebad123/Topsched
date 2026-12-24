@@ -90,6 +90,8 @@ async fn it_starts_ready_on_loopback_and_runs_what_is_handed_in() {
     let status = client.cluster_status().await.unwrap();
     assert!(status.leader);
     assert_eq!(status.topology.gpu_count, 256);
+    // The spec it was bootstrapped from comes back as it is stored.
+    assert_eq!(client.topology_spec().await.unwrap(), bundle().topology);
     // The store is the one the server is on.
     assert!(runtime.store().current_revision() >= status.mirror_revision);
 

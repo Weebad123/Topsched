@@ -532,5 +532,6 @@ pub(crate) fn page_info<T>(page: &Page<T>) -> v1::PageInfo {
     v1::PageInfo {
         next_page_token: page.next_token.clone().unwrap_or_default(),
         total: None,
+        revision: Some(page.revision.get()),
     }
 }

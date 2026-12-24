@@ -27,7 +27,7 @@
 //! | From | Items |
 //! | --- | --- |
 //! | [`scenario`](crate::scenario) | [`Scenario`] |
-//! | [`runner`](crate::runner) | [`Runner`], [`SimResult`], [`Observer`], [`PerfStats`], [`StopReason`] |
+//! | [`runner`](crate::runner) | [`Runner`], [`SimResult`], [`Observer`], [`PerfStats`], [`StopReason`], and for a run a piece at a time [`StepLimit`], [`RunStatus`], [`Reached`] |
 //! | [`report`](mod@crate::report) | [`SimReport`] |
 //! | [`replay`](crate::replay) | [`Replayer`], [`ReplayFile`], [`Checkpoint`] |
 //! | [`compare`](crate::compare) | [`Comparison`], [`ComparisonReport`], [`Variant`] |
@@ -36,7 +36,9 @@
 pub use crate::compare::{Comparison, ComparisonReport, Variant};
 pub use crate::replay::{Checkpoint, ReplayFile, Replayer};
 pub use crate::report::SimReport;
-pub use crate::runner::{Observer, PerfStats, Runner, SimResult, StopReason};
+pub use crate::runner::{
+    Observer, PerfStats, Reached, RunStatus, Runner, SimResult, StepLimit, StopReason,
+};
 pub use crate::scenario::Scenario;
 pub use crate::Result as SimResultOf;
 pub use crate::{Seed, SimError};

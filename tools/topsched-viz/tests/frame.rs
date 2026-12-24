@@ -922,27 +922,46 @@ fn a_diff_lists_exactly_what_changed() {
     let touched: BTreeSet<DomainId> = [8, 16, 24, 40]
         .map(|gpu| topology.gpu(GpuId::new(gpu)).expect("a GPU").nvlink_domain)
         .into();
-    assert_eq!(diff.domains, touched.into_iter().collect::<Vec<_>>());
+    let aggregates: Vec<DomainId> = diff.domains.iter().map(|found| found.domain).collect();
+    assert_eq!(aggregates, touched.into_iter().collect::<Vec<_>>());
+    for aggregate in &diff.domains {
+        assert_eq!(Some(aggregate), second.domain(aggregate.domain));
+    }
     // The rows: the second of the waiting is other, the third is gone;
     // the queues are as they were; three events went and four came.
     assert_eq!(
         (
-            diff.pending.changed.as_slice(),
+            diff.pending.places().collect::<Vec<_>>().as_slice(),
             diff.pending.len_before,
             diff.pending.len_after
         ),
         (&[1][..], 3, 2)
     );
     assert!(diff.queues.is_empty());
-    assert_eq!((diff.events.dropped, diff.events.appended), (3, 4));
-    assert!(diff.summary && diff.clock && !diff.resized && !diff.is_empty());
+    assert_eq!((diff.events.dropped, diff.events.appended.len()), (3, 4));
+    assert_eq!(diff.summary, Some(second.summary));
+    assert_eq!(diff.clock, Some((1_000, Revision::new(7))));
+    assert!(diff.legend.is_some() && diff.health_known.is_none());
+    assert!(!diff.resized && !diff.is_empty());
+
+    // The earlier frame with the diff applied shows what the later
+    // one shows, and no longer has anything behind it.
+    let mut patched = first.clone();
+    assert!(patched.apply(&diff));
+    assert!(patched.same_view(&second) && !patched.same_view(&first));
+    assert!(patched.is_detached() && !second.is_detached());
+    assert_eq!(
+        serde_json::to_string(&patched).unwrap(),
+        serde_json::to_string(&second).unwrap()
+    );
 
     // Only the clock.
     let mut later = after.clone();
     later.time_ms = 2_000;
     let third = Frame::build(&layout, &later, &mut slots);
     let diff = third.diff(&second);
-    assert!(diff.cells.is_empty() && diff.domains.is_empty() && diff.clock && !diff.summary);
+    assert!(diff.cells.is_empty() && diff.domains.is_empty());
+    assert!(diff.clock.is_some() && diff.summary.is_none() && diff.legend.is_none());
 
     // Another cluster: everything is to be drawn again.
     let other = one_rack();
@@ -953,6 +972,10 @@ fn a_diff_lists_exactly_what_changed() {
     );
     let diff = small.diff(&second);
     assert!(diff.resized);
+    assert!(
+        !second.clone().apply(&diff),
+        "a diff between two clusters cannot be applied"
+    );
     assert_eq!((diff.cells.len(), diff.domains.len()), (72, 1));
 }
 

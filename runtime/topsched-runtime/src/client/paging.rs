@@ -27,6 +27,8 @@ use std::pin::Pin;
 
 use futures_core::Stream;
 
+use topsched_engine::topsched_core::prelude::Revision;
+
 use super::error::ClientError;
 
 /// Which page to ask for.
@@ -46,6 +48,9 @@ pub struct Page<T> {
     pub items: Vec<T>,
     /// The token of the next page; `None`, or empty, on the last.
     pub next_token: Option<String>,
+    /// The store revision the list is read at, if the server says:
+    /// every page of one listing has the same.
+    pub revision: Option<Revision>,
 }
 
 /// The answer to a [`PageQuery`], on its way.
@@ -69,6 +74,8 @@ pub struct Pages<T> {
     /// Read and not yet handed out.
     buffer: VecDeque<T>,
     fetched: u64,
+    /// The revision the listing is read at, once a page has said.
+    revision: Option<Revision>,
 }
 
 impl<T> fmt::Debug for Pages<T> {
@@ -91,6 +98,7 @@ impl<T> Pages<T> {
             position: Position::Start,
             buffer: VecDeque::new(),
             fetched: 0,
+            revision: None,
         }
     }
 
@@ -107,6 +115,19 @@ impl<T> Pages<T> {
     #[must_use]
     pub fn pages_fetched(&self) -> u64 {
         self.fetched
+    }
+
+    /// The store revision the listing is read at: the server reads
+    /// every page of a listing at the revision of its first, so that a
+    /// listing read to its end holds what there was at that revision,
+    /// each thing once, whatever was written meanwhile. `None` until
+    /// the first page is read, and from a server that does not say.
+    ///
+    /// Two listings with the same revision are of the same moment of
+    /// the store.
+    #[must_use]
+    pub fn revision(&self) -> Option<Revision> {
+        self.revision
     }
 
     /// Whether everything has been handed out: the last page read, and
@@ -131,6 +152,9 @@ impl<T> Pages<T> {
         // leaves it there.
         let page = (self.fetch)(query).await?;
         self.fetched += 1;
+        if self.revision.is_none() {
+            self.revision = page.revision;
+        }
         self.buffer.extend(page.items);
         if let Some(token) = page.next_token.filter(|token| !token.is_empty()) {
             self.position = Position::After(token);
@@ -221,10 +245,23 @@ mod tests {
             let page = pages[index].clone().map(|items| Page {
                 items,
                 next_token: (index + 1 < total).then(|| format!("t{}", index + 1)),
+                // A server that reads later pages elsewhere would say
+                // so; the listing is of its first page's revision.
+                revision: Some(Revision::new(40 + index as u64)),
             });
             Box::pin(async move { page })
         });
         (listing, asked)
+    }
+
+    #[tokio::test]
+    async fn a_listing_is_of_the_revision_of_its_first_page() {
+        let (mut listing, _) = scripted(vec![Ok(vec![1, 2]), Ok(vec![3])]);
+        assert_eq!(listing.revision(), None, "nothing is read yet");
+        assert_eq!(listing.next_page().await.unwrap(), Some(vec![1, 2]));
+        assert_eq!(listing.revision(), Some(Revision::new(40)));
+        assert_eq!(listing.next_page().await.unwrap(), Some(vec![3]));
+        assert_eq!(listing.revision(), Some(Revision::new(40)));
     }
 
     fn tokens(asked: &Asked) -> Vec<Option<String>> {
@@ -285,6 +322,7 @@ mod tests {
                 Ok(Page {
                     items: vec![7],
                     next_token: Some(String::new()),
+                    revision: None,
                 })
             })
         });
