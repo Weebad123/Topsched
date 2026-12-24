@@ -1102,7 +1102,7 @@ fn every_bundled_scenario_builds_and_begins() {
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 7);
+    assert_eq!(names.len(), 9);
     for name in names {
         // The cluster of 20 480 GPUs takes minutes to schedule on
         // without optimisation: it is built and begun in release.
@@ -1261,21 +1261,19 @@ engine: {{ cycle_interval_ms: 10000, min_gap_ms: 1000 }}
 }
 
 // ---------------------------------------------------------------------
-// A finding
+// A finding, put right
 // ---------------------------------------------------------------------
 
 /// A gang's tensor-parallel group stays inside one NVLink domain when
-/// one of its GPUs fails and a hot spare takes over.
+/// one of its GPUs fails.
 ///
-/// It does not: the scheduler takes the gang's own spare for the
-/// failed GPU wherever the spare is, and the spare of a gang that
-/// fills a host is on another host. The core's `resize` module calls
-/// a replacement from elsewhere "a stopgap that the next placement of
-/// the workload puts right"; the testkit's `tensor_groups_local`
-/// calls it a violation of safety. The simulator shows it, and puts
-/// nothing right.
+/// The spare of a gang that fills a host is on another host, in
+/// another NVLink domain. The scheduler used to take it for the failed
+/// GPU all the same, and split the group; it now passes such a spare
+/// over for a rank of a tensor-parallel group, and — the host having
+/// no other GPU free — has the workload checkpoint and places it
+/// afresh.
 #[test]
-#[ignore = "finding: a hot spare in another NVLink domain takes over a rank of a tensor group"]
 fn a_spare_that_takes_over_keeps_its_tensor_group_in_one_nvlink_domain() {
     let shape = ParallelismShape::new(8, 1, 1, 1, 1).unwrap();
     let workers = RoleSet::new("worker", 1, 8, Some(shape), None).unwrap();

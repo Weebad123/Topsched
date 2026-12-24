@@ -1,11 +1,21 @@
-# A large gang that small jobs of a higher class keep from starting.
+# A large gang, and small jobs of a higher class that could keep it
+# from starting.
+#
+# On this cluster they do not: it starts out empty, the small jobs
+# hold fifteen GPUs or so at a time, and the scheduler packs them, so
+# half the cluster is whole when the gang asks for it and it is placed
+# at once, with reservations or without. What the scenario holds the
+# scheduler to is that the stream of a higher class does it no harm:
+# the gang runs, every small job starts within seconds, and whatever
+# reservations are made are honoured. Where reservations decide how
+# long large gangs wait is hgx-busy.
 name: starvation-trap
 description: >-
-  One HGX scalable unit. A gang of half the cluster waits at the
-  normal class while a small job of one or two GPUs arrives at the
-  high class every thirty seconds for three hours and twenty minutes.
-  Unless the scheduler reserves room for the gang, it never finds half
-  the cluster free.
+  One HGX scalable unit. A gang of half the cluster arrives at the
+  normal class together with a stream of small jobs of the high class,
+  one or two GPUs every thirty seconds for three hours and twenty
+  minutes. A scheduler that scattered the stream over the cluster would
+  never find half of it whole for the gang.
 seed: 0x0000000000057a4e
 horizon_ms: 28800000              # eight hours
 

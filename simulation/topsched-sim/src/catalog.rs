@@ -18,8 +18,8 @@
 //! that both have.
 //!
 //! A scenario is [loaded](Catalog::load) with [`Overrides`]: its seed,
-//! its horizon, its cluster, its cycle interval and how often its faults
-//! come, set over what the file says, and the result
+//! its horizon, its cluster, its cycle interval, how often its faults
+//! come and fields of its policy, set over what the file says, and the result
 //! [validated](Scenario::validate) again.
 //!
 //! ```
@@ -61,6 +61,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use topsched_simulator::compare::Variant;
 use topsched_simulator::scenario::{ClusterSource, FaultSource, Scenario};
 use topsched_simulator::{Result, SimError};
 use topsched_testkit::Seed;
@@ -276,26 +277,34 @@ macro_rules! bundled {
 ///
 /// | Scenario | Tags | Cost | Why |
 /// | --- | --- | --- | --- |
-/// | `failure-heavy` | faults, training, inference | large | Ten times the published fault rate on 1 152 GPUs for a day. Its gangs hold hot spares, which the scheduler lets take over across NVLink domains: a run of it reports the split tensor groups the simulator's `tests/world_faults.rs` tells of. Held to no baseline. |
+/// | `failure-heavy` | faults, training, inference | large | Ten times the published fault rate on 1 152 GPUs for a day, with gangs that hold hot spares. Its backlog makes it costly, and what it measures is the fault path, which the integration tests hold it to; it is held to no baseline. |
 /// | `fragmentation-trap` | smoke, regression, adversarial, training | small | One trap set at the start; quick, and a placement policy that scatters shows at once. |
+/// | `hgx-busy` | regression, training | small | A training load one scalable unit can just carry, with large gangs waiting for whole nodes among small jobs: the regression suite's measure of packing, reservations and backfill. |
 /// | `hgx-training-only` | smoke, training, faults | medium | The steady day of one scalable unit. Not a regression scenario: its backlog makes six hours of it take two and a half minutes unoptimised, with 300 000 entries of log, ten times over. |
 /// | `large-20k` | scale, training, faults | large | Ten thousand jobs on 20 480 GPUs: the scale suite, alone. |
 /// | `nvl72-mixed` | smoke, training, inference, faults | medium | The one mixed load of training and services: what inference availability is measured on. Not a regression scenario, for its cost: six hours of it take six and a half minutes unoptimised. |
+/// | `nvl72-steady` | regression, training, inference, faults | small | `nvl72-mixed` at a quarter of its rate, which the cluster can carry: the scheduler has room to choose, and the regression suite measures by it what it chooses by — the hops of its placements, and the availability of its services. |
 /// | `quota-storm` | smoke, regression, adversarial, training | small | Admission under three times the cluster's worth of demand at once. |
-/// | `starvation-trap` | regression, adversarial, training | medium | Three hours and twenty minutes of small jobs against one large gang: its point is past the first hour, so it is no smoke test. |
-pub const BUNDLED: [Bundled; 7] = [
+/// | `starvation-trap` | regression, adversarial, training | medium | A large gang beside three hours and twenty minutes of small jobs of a higher class, which must do it no harm. It lasts past the first hour, so it is no smoke test. |
+pub const BUNDLED: [Bundled; 9] = [
     bundled!("failure-heavy.yaml", [Faults, Training, Inference], Large),
     bundled!(
         "fragmentation-trap.yaml",
         [Smoke, Regression, Adversarial, Training],
         Small
     ),
+    bundled!("hgx-busy.yaml", [Regression, Training], Small),
     bundled!("hgx-training-only.yaml", [Smoke, Training, Faults], Medium),
     bundled!("large-20k.yaml", [Scale, Training, Faults], Large),
     bundled!(
         "nvl72-mixed.yaml",
         [Smoke, Training, Inference, Faults],
         Medium
+    ),
+    bundled!(
+        "nvl72-steady.yaml",
+        [Regression, Training, Inference, Faults],
+        Small
     ),
     bundled!(
         "quota-storm.yaml",
@@ -330,6 +339,13 @@ pub struct Overrides {
     /// from a model has a rate to scale: for any other, anything but
     /// 10 000 is refused.
     pub fault_multiplier_bp: Option<u32>,
+    /// Fields of the policy, set over the scenario's policy and over
+    /// its own overrides, field by field, as the scenario's
+    /// [`policy_overrides`](Scenario::policy_overrides) are: `{
+    /// reservations_enabled: false }`, `{ weight_scale_bp: { hops: 0 }
+    /// }`. It is how a suite runs its scenarios under another policy
+    /// than they are written with.
+    pub policy_overrides: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Overrides {
@@ -369,6 +385,9 @@ impl Overrides {
         if let Some(interval) = self.cycle_interval_ms {
             scenario.engine.cycle_interval_ms = interval;
             scenario.engine.min_gap_ms = scenario.engine.min_gap_ms.min(interval);
+        }
+        if let Some(fields) = &self.policy_overrides {
+            *scenario = Variant::Overrides(fields.clone()).of(scenario);
         }
         match (self.fault_multiplier_bp, &mut scenario.faults) {
             (None, _) => {}

@@ -32,7 +32,10 @@
 //! 1. the allocation's own hot spares: one with the failed GPU's
 //!    position on its node first, then one in the failed GPU's NVLink
 //!    domain, then the lowest ID. A spare whose own health excludes it
-//!    is passed over;
+//!    is passed over; and so is one in another NVLink domain than the
+//!    failed GPU's, if the rank is one of a tensor-parallel group of
+//!    several: the group talks over NVLink, and a rank elsewhere
+//!    could not;
 //! 2. the free GPUs of the failed GPU's NVLink domain that the
 //!    workload's constraints accept, the lowest ID first;
 //! 3. nowhere: the workload has to be placed afresh. A running workload
@@ -45,8 +48,8 @@
 //! failed GPU is given up. A failed GPU that was itself a hot spare is
 //! dropped. Bandwidth reservations are kept as they are: a replacement
 //! in the same NVLink domain sends over the same links, and one from
-//! elsewhere is a stopgap that the next placement of the workload puts
-//! right.
+//! elsewhere — for a rank that is in no tensor-parallel group — is a
+//! stopgap that the next placement of the workload puts right.
 //!
 //! # Replicas
 //!
@@ -356,7 +359,13 @@ pub(crate) fn spare_swap_draft(
             )),
         );
     };
-    let filters = request_for(workload, &old.ranks()[position].role).and_then(|request| {
+    let request = request_for(workload, &old.ranks()[position].role);
+    // A rank of a tensor-parallel group of several stays in the
+    // group's NVLink domain.
+    let grouped = request
+        .as_ref()
+        .is_ok_and(|request| request.shape.nvlink_group_size() > 1);
+    let filters = request.and_then(|request| {
         FilterSet::compile(&topology, &request, &policy.config().placement)
             .map_err(|error| error.to_string())
     });
@@ -373,6 +382,7 @@ pub(crate) fn spare_swap_draft(
         .iter()
         .copied()
         .filter(|&gpu| working.gpu_health(gpu).0 != Placeability::Excluded)
+        .filter(|&gpu| !grouped || topology.gpu_ancestor(gpu, TopologyLevel::NvlinkDomain) == home)
         .min_by_key(|&gpu| {
             (
                 local_index(&topology, gpu) != slot,
@@ -569,7 +579,7 @@ pub(crate) fn scale_replicas_draft(
             .chunks(per_replica)
             .map(|replica| replica.iter().map(|rank| rank.gpu).collect())
             .collect();
-        replica_placer.set_weights(policy.weights().weights(workload));
+        replica_placer.set_weights(policy.weights_for(workload));
         replica_placer.set_ignored_reservations(&[]);
         let outcomes =
             replica_placer.place_replicas(working, &request, target - current, &existing);

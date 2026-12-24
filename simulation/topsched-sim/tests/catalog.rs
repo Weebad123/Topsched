@@ -92,14 +92,23 @@ fn every_bundled_scenario_is_in_the_table_and_the_catalog() {
     );
     assert_eq!(
         names(Tag::Regression),
-        ["fragmentation-trap", "quota-storm", "starvation-trap"]
+        [
+            "fragmentation-trap",
+            "hgx-busy",
+            "nvl72-steady",
+            "quota-storm",
+            "starvation-trap"
+        ]
     );
     assert_eq!(names(Tag::Scale), ["large-20k"]);
     assert_eq!(
         names(Tag::Adversarial),
         ["fragmentation-trap", "quota-storm", "starvation-trap"]
     );
-    assert_eq!(names(Tag::Inference), ["failure-heavy", "nvl72-mixed"]);
+    assert_eq!(
+        names(Tag::Inference),
+        ["failure-heavy", "nvl72-mixed", "nvl72-steady"]
+    );
     // Every scenario whose faults are drawn from a model is tagged so.
     for entry in catalog.list(None) {
         let scenario = catalog.load(&entry.name, &Overrides::default()).unwrap();
@@ -111,7 +120,7 @@ fn every_bundled_scenario_is_in_the_table_and_the_catalog() {
     let mut sorted = all.clone();
     sorted.sort_unstable();
     assert_eq!(all, sorted);
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 9);
     assert!(catalog.get("no-such").is_none());
 }
 
@@ -164,7 +173,7 @@ fn a_directory_of_ones_own_is_read_with_the_tags_its_files_say() {
 
     // With the bundled ones: all of them, the tags of both.
     let both = Catalog::builtin().merge(mine.clone()).unwrap();
-    assert_eq!(both.len(), 9);
+    assert_eq!(both.len(), 11);
     let smoke: Vec<&str> = both
         .list(Some(Tag::Smoke))
         .iter()
@@ -225,6 +234,7 @@ fn a_scenario_is_loaded_with_its_overrides_and_checked_again() {
         cluster: Some(ClusterSource::Preset(ClusterPreset::Nvl72Su)),
         cycle_interval_ms: Some(500),
         fault_multiplier_bp: Some(25_000),
+        policy_overrides: None,
     };
     let loaded = catalog.load("hgx-training-only", &overrides).unwrap();
     assert_eq!(loaded.seed, Seed::new(99));

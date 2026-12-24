@@ -648,8 +648,13 @@ pub struct Summary {
     /// The mean of the slowdowns of the workloads that completed, in
     /// basis points; 0 if none did.
     pub mean_slowdown_bp: u64,
-    /// The mean of the switch hops of every placement, as the placer
-    /// scored them, in thousandths of a hop; 0 if nothing was placed.
+    /// The mean of the switch hops of every placement, in thousandths
+    /// of a hop; 0 if nothing was placed. The hops are measured on the
+    /// placement itself — the mean number of switches between the
+    /// ranks that talk to each other, weighted by how much they talk,
+    /// as the placer's hops term counts them — and not read from the
+    /// placer's score: a policy that gives hops no weight scores none,
+    /// and is measured all the same.
     pub mean_hops_milli: u64,
     /// GPU time lost, by cause, in thousandths of a GPU-hour.
     pub lost_gpu_hours_milli: BTreeMap<String, u64>,
@@ -764,8 +769,8 @@ pub struct Metrics {
     pub completion_ms: Histogram,
     /// The slowdowns of the workloads that completed, in basis points.
     pub slowdown_bp: Histogram,
-    /// The switch hops of every placement, in thousandths of a hop, as
-    /// the placer scored them.
+    /// The switch hops of every placement, in thousandths of a hop,
+    /// measured on the placement.
     pub placement_hops_milli: Histogram,
     /// The groups of every placement that leave their leaf domain, in
     /// thousandths, as the placer scored them.
@@ -942,13 +947,18 @@ impl Metrics {
         self.outcomes.push(outcome);
     }
 
-    /// A workload was placed, with `hops_milli` thousandths of a
-    /// switch hop and `crossings_milli` thousandths of a group across
-    /// leaf domains, as the placer scored it.
-    pub fn placement(&mut self, hops_milli: u64, crossings_milli: u64) {
+    /// A workload was placed, with `crossings_milli` thousandths of a
+    /// group across leaf domains, as the placer scored it.
+    pub fn placement(&mut self, crossings_milli: u64) {
         self.counters.placements += 1;
-        self.placement_hops_milli.record(hops_milli);
         self.placement_crossings_milli.record(crossings_milli);
+    }
+
+    /// A placement was seen whose ranks that talk are `hops_milli`
+    /// thousandths of a switch hop apart, measured on the placement
+    /// itself.
+    pub fn placement_hops(&mut self, hops_milli: u64) {
+        self.placement_hops_milli.record(hops_milli);
     }
 
     /// A job failed for `cause`.
@@ -1306,7 +1316,8 @@ mod tests {
         metrics.lost("gpu", 3_600);
         metrics.lost("node", 0);
         metrics.failure("gpu");
-        metrics.placement(1_500, 0);
+        metrics.placement(0);
+        metrics.placement_hops(1_500);
         let done = JobAccounting {
             allocated: 2_000,
             useful: 1_500,

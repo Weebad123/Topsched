@@ -32,12 +32,16 @@
 //! * to **run** one: the [`Runner`], who may [watch](Observer) it, the
 //!   [`SimResult`] with its [`Summary`], the [`SimReport`], and the
 //!   [`SimError`] any of it fails with;
-//! * to **check** one: the [`InvariantSet`]s with their
+//! * to **watch** one: what an [`Observer`] is shown — every
+//!   [`SimEvent`] and every [`Sample`] — and the [`EventLog`] a run
+//!   leaves, [`Event`] by event;
+//! * to **check** one: the [`InvariantSet`]s with their subjects
+//!   ([`StateSubject`], [`StoreSubject`], [`TraceSubject`]) and
 //!   [`Violation`]s, the [`Replayer`] and its [`ReplayFile`], and the
 //!   property harness, [`PropertyRun`], that finds and
 //!   [minimises](minimise) what fails;
-//! * to **compare**: [`Comparison`] and its [`ComparisonReport`], and
-//!   [`Golden`] files;
+//! * to **compare**: [`Comparison`], its [`Variant`]s and its
+//!   [`ComparisonReport`], and [`Golden`] files;
 //! * to **run many**: the [`Catalog`] of scenarios, with its [`Tag`]s
 //!   and the [`Overrides`] a scenario is loaded with, a
 //!   [`CatalogEntry`] of it, a [`Suite`] of [entries](SuiteEntry),
@@ -105,11 +109,17 @@ pub use topsched_testkit::gen::{
 // The testkit: invariants, golden files and the property harness.
 pub use topsched_testkit::golden::Golden;
 pub use topsched_testkit::harness::{minimise, minimise_scenario, Failure, PropertyRun};
-pub use topsched_testkit::invariants::{InvariantSet, Severity, Violation};
+pub use topsched_testkit::invariants::{
+    InvariantSet, Severity, StateSubject, StoreSubject, TraceSubject, Violation,
+};
 
 // The runtime's fixtures a scenario names: the cluster presets and
 // the standard tenancy.
 pub use topsched_runtime::testing::{ClusterPreset, TenancyPreset};
+
+// The runtime's event log, which a run keeps: what happened, entry by
+// entry.
+pub use topsched_runtime::embedded::{Event, EventLog};
 
 // The simulator: a scenario and what it is made of.
 pub use topsched_simulator::scenario::{
@@ -118,8 +128,9 @@ pub use topsched_simulator::scenario::{
 };
 
 // The simulator: running, reporting, replaying and comparing.
-pub use topsched_simulator::compare::{Comparison, ComparisonReport};
-pub use topsched_simulator::metrics::Summary;
+pub use topsched_simulator::compare::{Comparison, ComparisonReport, Variant};
+pub use topsched_simulator::events::SimEvent;
+pub use topsched_simulator::metrics::{Sample, Summary};
 pub use topsched_simulator::replay::{ReplayFile, Replayer};
 pub use topsched_simulator::report::SimReport;
 pub use topsched_simulator::runner::{Observer, Runner, SimResult};

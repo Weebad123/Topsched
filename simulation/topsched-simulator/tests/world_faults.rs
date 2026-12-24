@@ -33,18 +33,15 @@
 //! # Hot spares
 //!
 //! Ten more runs are of gangs that hold hot spares, and are held to
-//! the same, but for two invariants that the scheduler's way with
-//! spares breaks, and that are reported as such:
+//! the same, but for one invariant that the scheduler's way with
+//! spares breaks by design, and that is reported as such:
 //!
 //! * `gang_complete`, at Quality: a gang whose spare took over, or
 //!   failed and was given up, has fewer spares than its policy asks
 //!   for until it is placed afresh. That is what a spare is for.
-//! * `tensor_groups_local`, at Safety: the scheduler takes a gang's
-//!   own spare for a failed GPU even where the spare is in another
-//!   NVLink domain than the tensor-parallel group the GPU was part of.
-//!   The core calls that a stopgap; the invariant calls it a group
-//!   that cannot talk. It is a finding, shown on its own in an ignored
-//!   test below, and not put right here.
+//!
+//! A tensor-parallel group is never split: a spare in another NVLink
+//! domain than the group is passed over for its ranks.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -202,23 +199,18 @@ struct Tally {
     spares_failed: u64,
 }
 
-/// Whether a violation is one of the two the scheduler's way with
-/// hot spares is known to make: see the module documentation.
+/// Whether a violation is the one the scheduler's way with hot
+/// spares is known to make: see the module documentation.
 fn of_spares(violation: &Violation) -> bool {
-    match violation.invariant {
-        "gang_complete" => {
-            violation.severity == Severity::Quality
-                && violation
-                    .message
-                    .contains("where the spare policy asks for")
-        }
-        "tensor_groups_local" => true,
-        _ => false,
-    }
+    violation.invariant == "gang_complete"
+        && violation.severity == Severity::Quality
+        && violation
+            .message
+            .contains("where the spare policy asks for")
 }
 
 /// The violations of the state and the store; with `spares`, less
-/// those of the two known kinds, which are counted.
+/// those of the known kind, which are counted.
 fn violations(world: &World, spares: bool, tally: &mut Tally) -> Vec<Violation> {
     let mut found = InvariantSet::<StateSubject<'_>>::standard().check(&world.state_subject());
     found.extend(InvariantSet::<StoreSubject<'_>>::standard().check(&world.store_subject()));
@@ -626,10 +618,11 @@ fn runs_with_hot_spares_violate_only_what_spares_are_known_to() {
     let total = sweep("runs_with_hot_spares", 1_000..1_010, true);
     println!(
         "faults: with hot spares: {} checks found a gang short of the spares its policy asks \
-         for (Quality, by design), {} a tensor group split by a spare from another NVLink \
-         domain (the finding)",
+         for (Quality, by design), and {} a tensor group split",
         total.spares_short, total.groups_split
     );
+    // No tensor-parallel group is split by a spare from elsewhere.
+    assert_eq!(total.groups_split, 0);
     assert_eq!(total.runs, 10);
     assert!(total.failures >= 20, "{} jobs failed", total.failures);
     // Spares took over: a gang was short of them afterwards.

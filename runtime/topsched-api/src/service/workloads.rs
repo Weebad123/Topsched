@@ -408,7 +408,7 @@ pub fn preview_on(
         .map_err(|error| ApiError::invalid_argument("workload", error.to_string()))?;
     let policy = PolicySet::builtin(mirror.policy.clone());
     let config = policy.config();
-    let weights = policy.weights().weights(workload);
+    let weights = policy.weights_for(workload);
     let topology = Arc::clone(&mirror.topology);
     let internal = |error: &dyn std::fmt::Display| ApiError::internal(error, request_id);
     match plan {

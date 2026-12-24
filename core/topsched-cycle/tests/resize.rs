@@ -299,6 +299,70 @@ fn a_spare_is_chosen_by_position_then_by_nvlink_domain_then_by_id() {
 }
 
 #[test]
+fn a_rank_of_a_tensor_group_is_not_given_a_spare_in_another_nvlink_domain() {
+    use topsched_model::constraints::{Constraints, GpuSelector, Preferences};
+    use topsched_model::shape::ParallelismShape;
+    use topsched_model::workload::RoleSet;
+
+    let mut parts = Parts::empty();
+    // Four ranks on node 0, with a spare at position 2 of node 1 and a
+    // spare at position 5 of node 0 — as in the test above, where the
+    // one on node 1 is taken first.
+    holding(
+        &mut parts,
+        "w",
+        &[0, 1, 2, 3],
+        &[10, 5],
+        AllocationState::Running,
+        false,
+    );
+    // But here the four are one tensor-parallel group.
+    let shape = ParallelismShape::new(4, 1, 1, 1, 1).unwrap();
+    let grouped = Workload::new(
+        wid("w"),
+        "acme".parse().unwrap(),
+        "research".parse().unwrap(),
+        qid("a"),
+        "normal".parse().unwrap(),
+        WorkloadKind::Batch,
+        vec![RoleSet::new("worker", 1, 4, Some(shape), None).unwrap()],
+        Constraints::for_gpu(GpuSelector::Model(H100)),
+        Preferences::default(),
+        SparePolicy::NONE,
+        LifecyclePolicy::new(true, ms(0), None, None, None).unwrap(),
+        at(0),
+    )
+    .unwrap();
+    parts.specs.insert(wid("w"), grouped);
+    let mut bed = Bed::of(&parts);
+
+    // GPU 2 fails: the spare at its position is in another NVLink
+    // domain and is passed over; the one on its own node takes over.
+    let unit = bed.swap("w", 2);
+    assert_eq!(unit.kind, DecisionKind::SpareSwapped);
+    assert_eq!(assert_replaced(&unit, "w").rank_gpus(), gpus(&[0, 1, 5, 3]));
+    assert_eq!(bed.allocation("w").spares(), gpus(&[10]));
+
+    // GPU 1 fails: the only spare left is in the other domain. It is
+    // kept, and a free GPU of the group's own domain takes over: the
+    // lowest, which is GPU 2 — given up above, and never marked as
+    // out of service here.
+    let unit = bed.swap("w", 1);
+    assert_eq!(unit.kind, DecisionKind::SpareSwapped);
+    assert_eq!(assert_replaced(&unit, "w").rank_gpus(), gpus(&[0, 2, 5, 3]));
+    assert_eq!(bed.allocation("w").spares(), gpus(&[10]));
+    // The group is in one domain still.
+    let topology = bed.working.topology().clone();
+    let domains: std::collections::BTreeSet<_> = bed
+        .allocation("w")
+        .rank_gpus()
+        .into_iter()
+        .map(|gpu| topology.gpu_ancestor(gpu, TopologyLevel::NvlinkDomain))
+        .collect();
+    assert_eq!(domains.len(), 1);
+}
+
+#[test]
 fn the_nvlink_domain_decides_between_spares_at_other_positions() {
     let mut parts = Parts::empty();
     // Neither spare is at position 1; GPU 9 has the lower ID and GPU 14

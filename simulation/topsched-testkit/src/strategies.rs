@@ -1222,6 +1222,7 @@ pub fn policy_config() -> BoxedStrategy<PolicyConfig> {
                 release_timeout: release,
                 retain_terminal_for: DurationMs::from_millis(retain),
                 max_cycle_work_units: work_units,
+                weight_scale_bp: BTreeMap::new(),
             },
         )
         .boxed()

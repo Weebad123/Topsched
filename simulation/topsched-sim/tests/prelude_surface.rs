@@ -74,10 +74,16 @@ surface! { named, unshadowed:
     PropertyRun,
     InvariantSet,
     Severity,
+    StateSubject,
+    StoreSubject,
+    TraceSubject,
     Violation,
     // The runtime's fixtures.
     ClusterPreset,
     TenancyPreset,
+    // The runtime's event log.
+    Event,
+    EventLog,
     // The simulator: a scenario.
     ArrivalPattern,
     ClusterSource,
@@ -90,6 +96,9 @@ surface! { named, unshadowed:
     // The simulator: running, reporting, replaying, comparing.
     Comparison,
     ComparisonReport,
+    Variant,
+    SimEvent,
+    Sample,
     Summary,
     ReplayFile,
     Replayer,
@@ -424,7 +433,7 @@ fn this_file_names_every_explicit_item_of_the_prelude() {
             "no {name} in the prelude"
         );
     }
-    assert_eq!(always.len(), 51);
+    assert_eq!(always.len(), 59);
 
     // Each comes from where it is defined: a member crate or the
     // runtime, never by way of another prelude.
@@ -715,6 +724,8 @@ fn the_facade_contains_no_logic() {
                 "pub const ",
                 "#![",
                 "#[cfg(feature = ",
+                // The README, as a module of doc tests.
+                "#[cfg(all(doctest, feature = ",
             ];
             let continues = line.ends_with([',', ';']) || line == "};";
             assert!(

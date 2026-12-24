@@ -26,6 +26,12 @@
 //!   configurations field by field in theirs;
 //! * for each hook, its name and its parameters.
 //!
+//! One field is encoded only when it says something:
+//! [`weight_scale_bp`](PolicyConfig::weight_scale_bp), the last, adds
+//! its entries if it has any and nothing if it is empty, so that a
+//! policy that scales no weight has the fingerprint it had before
+//! weights could be scaled.
+//!
 //! Integers are fixed-width little-endian, `bool` is one byte, a string
 //! is its byte length as `u64` and then its UTF-8 bytes, a map is its
 //! entry count as `u64` and then its entries in key order, and an enum
@@ -49,7 +55,8 @@ use topsched_index::IndexConfig;
 use topsched_model::error::ModelError;
 use topsched_model::ids::DurationMs;
 use topsched_model::topology::{LinkKind, TopologyLevel};
-use topsched_placement::{Budget, PlacementConfig};
+use topsched_model::workload::Workload;
+use topsched_placement::{Budget, PlacementConfig, ScoreTerm, Weights};
 
 use crate::{CycleError, Fnv1a};
 
@@ -123,6 +130,16 @@ pub struct PolicyConfig {
     /// expansions of its searches and the entries it looks at. Above
     /// zero. Default 2 000 000.
     pub max_cycle_work_units: u64,
+    /// The weight of a term of the placement score, in basis points
+    /// of what the set's weights hook gives the workload: 0 turns the
+    /// term off, 10 000 leaves it, 20 000 doubles it. A term that is
+    /// not named is left as the hook gives it. It is how a policy file
+    /// says what a placement is scored by — `weight_scale_bp = { hops
+    /// = 0 }` scores without regard to switch hops — without a hook of
+    /// its own. Default empty, which is not written when the policy is
+    /// serialized.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub weight_scale_bp: BTreeMap<ScoreTerm, u32>,
 }
 
 impl Default for PolicyConfig {
@@ -145,6 +162,7 @@ impl Default for PolicyConfig {
             release_timeout: DurationMs::from_millis(300_000),
             retain_terminal_for: DurationMs::from_millis(600_000),
             max_cycle_work_units: 2_000_000,
+            weight_scale_bp: BTreeMap::new(),
         }
     }
 }
@@ -227,6 +245,7 @@ fn encode_config(h: &mut Fnv1a, config: &PolicyConfig) {
         release_timeout,
         retain_terminal_for,
         max_cycle_work_units,
+        weight_scale_bp,
     } = config;
     h.str(name);
     h.u32(*version);
@@ -324,6 +343,23 @@ fn encode_config(h: &mut Fnv1a, config: &PolicyConfig) {
     h.u64(release_timeout.as_millis());
     h.u64(retain_terminal_for.as_millis());
     h.u64(*max_cycle_work_units);
+    // Nothing for no scale at all: a policy that scales no weight has
+    // the fingerprint it had before weights could be scaled.
+    if !weight_scale_bp.is_empty() {
+        h.len(weight_scale_bp.len());
+        for (term, scale) in weight_scale_bp {
+            h.u8(match term {
+                ScoreTerm::Hops => 0,
+                ScoreTerm::OversubCrossings => 1,
+                ScoreTerm::Fragmentation => 2,
+                ScoreTerm::HealthRisk => 3,
+                ScoreTerm::RailMisalignment => 4,
+                ScoreTerm::Spread => 5,
+                ScoreTerm::Perf => 6,
+            });
+            h.u32(*scale);
+        }
+    }
 }
 
 /// A configuration with its three hooks: everything that shapes what a
@@ -376,6 +412,20 @@ impl PolicySet {
     #[must_use]
     pub fn weights(&self) -> &dyn WeightsPolicy {
         &*self.weights
+    }
+
+    /// The weights `workload` is placed by: those the
+    /// [hook](Self::weights) gives it, each scaled as the
+    /// configuration's
+    /// [`weight_scale_bp`](PolicyConfig::weight_scale_bp) says.
+    #[must_use]
+    pub fn weights_for(&self, workload: &Workload) -> Weights {
+        let mut weights = self.weights.weights(workload);
+        for (term, scale_bp) in &self.config.weight_scale_bp {
+            let scaled = u128::from(weights.get(*term)) * u128::from(*scale_bp) / 10_000;
+            weights.set(*term, u64::try_from(scaled).unwrap_or(u64::MAX));
+        }
+        weights
     }
 
     /// The hook that allows or refuses preemptions.

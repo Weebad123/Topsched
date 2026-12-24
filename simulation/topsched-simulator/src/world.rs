@@ -1675,13 +1675,11 @@ impl World {
                 if record.kind == DecisionKind::Backfilled {
                     counters.backfills += 1;
                 }
-                let (hops, crossings) = record.score.as_ref().map_or((0, 0), |score| {
-                    (
-                        score.get(ScoreTerm::Hops),
-                        score.get(ScoreTerm::OversubCrossings),
-                    )
-                });
-                self.metrics.placement(hops, crossings);
+                let crossings = record
+                    .score
+                    .as_ref()
+                    .map_or(0, |score| score.get(ScoreTerm::OversubCrossings));
+                self.metrics.placement(crossings);
             }
             DecisionKind::RolledBack => counters.rollbacks += 1,
             DecisionKind::PreemptionPlanned => counters.preemptions_planned += 1,
@@ -1728,6 +1726,18 @@ impl World {
         // What it gave up was counted before, for all that changed.
         for gpu in &gpus {
             self.metrics.set_hold(*gpu, hold, now);
+        }
+
+        // A placement the scheduler made, seen for the first time: how
+        // far apart its ranks are, measured on the placement itself.
+        if before.is_none() {
+            if let Some(meta) = self.meta.get(allocation.workload()) {
+                if !meta.background {
+                    if let Ok(hops) = self.perf.hops_milli(&meta.spec, &allocation) {
+                        self.metrics.placement_hops(hops);
+                    }
+                }
+            }
         }
 
         // The agents.

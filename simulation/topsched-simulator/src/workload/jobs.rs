@@ -109,6 +109,8 @@ use topsched_core::model::shape::{CommProfile, ParallelismShape};
 use topsched_core::model::workload::{Workload, WorkloadKind};
 use topsched_core::perfmodel::estimate::Estimator;
 use topsched_core::perfmodel::{PerfContext, PerfError, PerfParams, StepEstimate};
+use topsched_core::placement::candidate::RankSlot;
+use topsched_core::placement::scoring::terms;
 use topsched_core::placement::{
     plan_workload, GangRequest, PlacementOutcome, PlacementRequest, Placer, Weights, WorkloadPlan,
 };
@@ -463,6 +465,65 @@ impl SpeedModel {
             }
         }
         Ok((actual_ns, ideal_ns))
+    }
+
+    /// How far apart the ranks of `workload` that talk to each other
+    /// are on `allocation`, in thousandths of a switch hop: the
+    /// placer's [hops term](terms::hops) of each role set's ranks —
+    /// the mean number of switches between neighbouring ranks of each
+    /// dimension that carries traffic, weighted by the dimension's
+    /// share of the bytes — and the mean of those over the role sets,
+    /// or the replicas of an inference service, weighted by their
+    /// GPUs. It is measured on the allocation, whatever weights the
+    /// placement was scored with.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::Runtime`] if the workload cannot be planned.
+    pub fn hops_milli(&self, workload: &Workload, allocation: &Allocation) -> Result<u64> {
+        let plan = plan_workload(workload)
+            .map_err(|error| SimError::Runtime(format!("workload {}: {error}", workload.id())))?;
+        let slots_of = |role: &str| -> Vec<RankSlot> {
+            (0u32..)
+                .zip(allocation.ranks().iter().filter(|rank| rank.role == role))
+                .map(|(rank, assigned)| RankSlot {
+                    rank,
+                    role: assigned.role.clone(),
+                    gpu: assigned.gpu,
+                    nic: assigned.nic,
+                })
+                .collect()
+        };
+        let (mut weighted, mut gpus) = (0_u128, 0_u128);
+        let mut add = |request: &PlacementRequest, slots: &[RankSlot]| {
+            let hops = terms::hops(&self.perf, &request.shape, &request.comm, slots);
+            weighted += u128::from(hops) * slots.len() as u128;
+            gpus += slots.len() as u128;
+        };
+        match &plan {
+            WorkloadPlan::Gang(gang) => {
+                for request in gang.requests() {
+                    add(request, &slots_of(&request.role));
+                }
+            }
+            WorkloadPlan::Replicas { request, .. } => {
+                let slots = slots_of(&request.role);
+                for replica in slots.chunks(request.total_gpus.max(1) as usize) {
+                    // Each replica's ranks are counted from 0.
+                    let replica: Vec<RankSlot> = (0u32..)
+                        .zip(replica)
+                        .map(|(rank, slot)| RankSlot {
+                            rank,
+                            ..slot.clone()
+                        })
+                        .collect();
+                    add(request, &replica);
+                }
+            }
+        }
+        Ok(weighted
+            .checked_div(gpus)
+            .map_or(0, |mean| u64::try_from(mean).unwrap_or(u64::MAX)))
     }
 
     /// The speed of `workload` on `allocation`: [`speed_bp`] of its

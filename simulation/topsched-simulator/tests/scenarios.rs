@@ -82,12 +82,14 @@ stop: { at_horizon: true, when_all_done: false, max_events: 100000000 }
 "#;
 
 /// The bundled scenarios, by name.
-const BUNDLED: [&str; 7] = [
-    "fragmentation-trap",
+const BUNDLED: [&str; 9] = [
     "failure-heavy",
+    "fragmentation-trap",
+    "hgx-busy",
     "hgx-training-only",
     "large-20k",
     "nvl72-mixed",
+    "nvl72-steady",
     "quota-storm",
     "starvation-trap",
 ];

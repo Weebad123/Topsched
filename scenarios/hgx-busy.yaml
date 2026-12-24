@@ -1,0 +1,39 @@
+# One HGX scalable unit, kept busy: a training load it can just carry.
+#
+# The load is about nine tenths of the cluster: gangs of 1 to 64 GPUs,
+# ten GPUs on average, running three quarters of an hour on average,
+# one every two minutes. Nothing piles up for long, and there is always
+# something waiting for room: large gangs wait for whole nodes while
+# small jobs come and go around them. It is where packing, reservations
+# and backfill earn their keep, and what the regression gate measures
+# them by: with the fragmentation weight at nothing the free capacity
+# falls apart, and without reservations the large gangs wait longer.
+#
+# The queues are asked for in proportion to their guarantees, 1:2:4, so
+# that no queue is held up by its quota while GPUs stand free. No gang
+# asks for hot spares, and there are no faults: what the scenario
+# measures is the scheduling.
+name: hgx-busy
+description: >-
+  One HGX scalable unit (256 H100s) for a day under a training load of
+  about nine tenths of it: gangs of 1 to 64 GPUs, one every two
+  minutes, running ten minutes to two hours. Large gangs wait for
+  whole nodes while small jobs come and go around them.
+seed: 0x00000000000b0591
+horizon_ms: 86400000              # one day
+
+cluster: { preset: hgx-su }
+
+workloads:
+  synthetic:
+    dist:
+      training_bp: 10000          # training only
+      size:
+        pow2: { min_exp: 0, max_exp: 6, weights: [25, 20, 15, 15, 10, 10, 5] }
+      runtime_ms: { lo: 600000, hi: 7200000 }   # ten minutes to two hours
+      queue_mix: [[research-batch, 1], [research-prod, 2], [platform, 4]]
+      spares_bp: 0
+    arrivals: { poisson: { mean_gap_ms: 120000 } }
+
+engine: { cycle_interval_ms: 10000, min_gap_ms: 1000 }
+metrics: { sample_every_ms: 60000 }

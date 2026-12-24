@@ -280,7 +280,7 @@ fn the_built_in_suites_are_what_their_documentation_says() {
         assert_eq!(entry.overrides.horizon_ms, Some(6 * HOUR_MS));
         assert!(catalog.get(&entry.scenario).unwrap().has(Tag::Regression));
     }
-    assert_eq!(regression.runs(), 30);
+    assert_eq!(regression.runs(), 50);
     let adversarial = Suite::adversarial(&catalog);
     assert_eq!(adversarial.entries.len(), 3);
     assert!(adversarial

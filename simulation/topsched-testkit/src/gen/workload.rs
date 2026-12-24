@@ -655,11 +655,50 @@ fn first_queue(
     ctx.select_queue(queue.id().as_str(), &class)
 }
 
+/// The first queue of `ctx` that can hold `gpus` GPUs of the cluster's
+/// model — by its own guarantee and what the other queues of its
+/// cohort can lend it — or, if none can, the first queue; and its
+/// class named `wanted` or the one `pick` prefers.
+///
+/// A gang handed to a queue that can never hold it waits for its
+/// quota for ever, whatever the scheduler does about anything else.
+fn roomy_queue(
+    ctx: &mut WorkloadCtx,
+    gpus: u32,
+    wanted: &str,
+    pick: impl Fn(&[&PriorityClass]) -> Option<usize>,
+) -> Result<()> {
+    let model = ctx.model.clone();
+    let reach = |queue: &Queue| -> u64 {
+        let own = u64::from(queue.quota().guaranteed_for(&model));
+        let lent: u64 = match queue.cohort() {
+            None => 0,
+            Some(cohort) => ctx
+                .queues
+                .iter()
+                .filter(|other| other.id() != queue.id() && other.cohort() == Some(cohort))
+                .map(|other| u64::from(other.quota().guaranteed_for(&model)))
+                .sum(),
+        };
+        (own + lent).min(u64::from(queue.quota().limit_for(&model)))
+    };
+    let queue = ctx
+        .queues
+        .iter()
+        .find(|queue| reach(queue) >= u64::from(gpus))
+        .or(ctx.queues.first())
+        .cloned()
+        .ok_or_else(|| TestkitError::Unsatisfiable("the tenancy has no queue".into()))?;
+    let class = ctx.class_for(&queue, wanted, pick)?;
+    ctx.select_queue(queue.id().as_str(), &class)
+}
+
 /// A set that fragments a cluster and then needs it whole: a
 /// single-GPU job for every NVLink domain of `topology`, in the
 /// context's first queue at its lowest class and running for a day,
 /// and then one gang of tensor groups as large as an NVLink domain,
-/// over half the domains, in the same queue at its middle class.
+/// over half the domains, at the middle class of the first queue
+/// whose quota can hold it.
 ///
 /// A scheduler that scatters the small jobs one to a domain has no
 /// whole domain left for the gang; one that packs them leaves half the
@@ -689,9 +728,9 @@ pub fn fragmentation_trap(ctx: &mut WorkloadCtx, topology: &Topology) -> Result<
             training_lifecycle(24 * 60 * 60 * 1_000)?,
         )?);
     }
-    first_queue(ctx, "normal", middle)?;
     let replicas = (domains / 2).max(1);
     let shape = ParallelismShape::new(domain_size, 1, replicas, 1, 1)?;
+    roomy_queue(ctx, shape.world_size(), "normal", middle)?;
     set.push(ctx.factory.custom(
         WorkloadKind::Training,
         gang_role(shape)?,
@@ -702,10 +741,10 @@ pub fn fragmentation_trap(ctx: &mut WorkloadCtx, topology: &Topology) -> Result<
 }
 
 /// A set that starves a large gang: one gang of half the cluster,
-/// whole NVLink domains of it, at the middle class of the context's
-/// first queue, and `small` jobs of one or two GPUs at its highest
-/// class, handed in one every 30 seconds from the context's time on and
-/// each running five minutes.
+/// whole NVLink domains of it, at the middle class of the first queue
+/// whose quota can hold it, and `small` jobs of one or two GPUs at the
+/// highest class of the context's first queue, handed in one every 30
+/// seconds from the context's time on and each running five minutes.
 ///
 /// A scheduler that always admits the higher class first never finds
 /// half the cluster free for the gang, unless it reserves room for it.
@@ -723,8 +762,8 @@ pub fn starvation_trap(
     let domains = (u32::try_from(topology.gpu_count()).unwrap_or(u32::MAX) / domain_size).max(2);
     let tp = group_for(domain_size, 8.min(domain_size));
     let mut set = Vec::new();
-    first_queue(ctx, "normal", middle)?;
     let gang = ParallelismShape::new(tp, 1, (domains / 2) * domain_size / tp, 1, 1)?;
+    roomy_queue(ctx, gang.world_size(), "normal", middle)?;
     set.push(ctx.factory.custom(
         WorkloadKind::Training,
         gang_role(gang)?,

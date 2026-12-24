@@ -149,6 +149,10 @@ pub mod sweep;
 #[cfg(feature = "studies")]
 pub mod capacity;
 
+// The README's examples, compiled with the documentation's.
+#[cfg(all(doctest, feature = "studies"))]
+mod readme;
+
 /// The version of the simulation layer: the version of this crate,
 /// which every member crate shares through the workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

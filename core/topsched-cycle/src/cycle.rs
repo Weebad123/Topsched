@@ -1311,7 +1311,7 @@ impl Run<'_> {
                 ))
             }
         };
-        let weights = self.policy.weights().weights(spec);
+        let weights = self.policy.weights_for(spec);
         let topology = Arc::clone(self.working.topology());
         let attempt = Attempt::new(entry.attempts);
         match plan {
