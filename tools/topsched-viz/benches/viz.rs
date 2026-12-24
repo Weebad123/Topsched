@@ -23,6 +23,11 @@
 //! * `export/frame_json`: the Cluster zoom of the frame as canonical
 //!   JSON.
 //!
+//! * `tui/draw_cluster`, `tui/draw_domain`: with the feature `tui`,
+//!   drawing one screen of the terminal UI, 200 columns by 60 rows,
+//!   on ratatui's test backend, at Cluster zoom and at Domain zoom —
+//!   each screen another than the last, as the cursor moves.
+//!
 //! The second group builds every frame of the day, which takes a few
 //! minutes. Run any other way (`cargo test --benches`), the benchmark
 //! goes through the same code on a small cluster for two virtual
@@ -32,6 +37,9 @@
 
 #[path = "support/cluster.rs"]
 mod cluster;
+#[cfg(feature = "tui")]
+#[path = "../tests/support/scene.rs"]
+mod scene;
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -122,6 +130,10 @@ fn main() {
         placement_svg(&layout, &frame, job).len(),
     );
 
+    // Group 4: the terminal UI, drawing the same state.
+    #[cfg(feature = "tui")]
+    draw_screens(&topology, &input, runs.min(200));
+
     // Group 2: the history of a day.
     let seconds = if measured { cluster::DAY_SECONDS } else { 120 };
     let mut day = cluster::Day::new(&topology, allocations);
@@ -163,4 +175,41 @@ fn main() {
     measure("history/get", 500, || {
         history.get((first + rng.below(kept)) as usize)
     });
+}
+
+/// Times drawing a screen of the terminal UI, 200 by 60, of `input`
+/// at Cluster zoom and at Domain zoom.
+#[cfg(feature = "tui")]
+fn draw_screens(
+    topology: &std::sync::Arc<topsched_viz::topsched_core::topology::Topology>,
+    input: &topsched_viz::model::FrameInput,
+    runs: usize,
+) {
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+    use topsched_viz::tui::{App, AppOptions, Key};
+
+    let source = scene::Scripted::new(
+        topology.clone(),
+        vec![input.clone()],
+        scene::simulation_of("large-20k"),
+    );
+    let mut app = App::new(Box::new(source), AppOptions::default());
+    assert!(app.poll_source(), "the source hands its input out");
+    let mut terminal = Terminal::new(TestBackend::new(200, 60)).expect("a test backend");
+    for (name, zoom_in) in [("tui/draw_cluster", false), ("tui/draw_domain", true)] {
+        if zoom_in {
+            let _ = app.key(Key::Enter);
+        }
+        let mut step = 0_usize;
+        measure(name, runs, || {
+            // The cursor moves: every screen is another than the last.
+            step += 1;
+            let _ = app.key([Key::Right, Key::Down, Key::Right, Key::Up][step % 4]);
+            terminal
+                .draw(|screen| app.draw(screen.area(), screen.buffer_mut()))
+                .map(|drawn| drawn.count)
+                .expect("the test backend draws")
+        });
+    }
 }

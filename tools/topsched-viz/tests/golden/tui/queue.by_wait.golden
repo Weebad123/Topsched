@@ -1,0 +1,48 @@
+┌   cluster ───────────────────────────────────────────────────────────────────────────────────┐┌ ▸ queues: 12 waiting, by wait ───────────────────────────────┐
+│┌su0────────────────────┐ ┌su1────────────────────┐                                           ││queue                         pending  running standing       │
+││█× ██ █× ██ ██ █× █× █×│ │█× ▅× ·× ·· ·× ·× ·× ·×│                                           ││research-batch                      4        6    72.5%       │
+│└───────────────────────┘ └───────────────────────┘                                           ││research-prod                       4        6   128.7%       │
+│                                                                                              ││platform                            4        6     0.0%       │
+│                                                                                              ││                                                              │
+│                                                                                              ││  workload queue          class   gpus  wait▼ why it waits    │
+│                                                                                              ││> wait-10  research-prod  normal   128  1d00h reserved for an…│
+│                                                                                              ││  wait-00  research-batch low        8  1h02m over quota      │
+│                                                                                              ││  wait-02  platform       high       1 15m12s no NVLink domai…│
+│                                                                                              ││  wait-07  research-prod  normal     2 10m00s fabric plane do…│
+│                                                                                              ││  wait-11  platform       high      16  4m10s waiting for a p…│
+│                                                                                              ││  wait-05  platform       high       4  3m06s not enough band…│
+│                                                                                              ││  wait-03  research-batch low      144  1m00s rails cannot be…│
+│                                                                                              ││  wait-01  research-prod  normal    72    45s not enough free…│
+│                                                                                              ││  wait-08  platform       high      64    30s constraints can…│
+│                                                                                              ││  wait-04  research-prod  normal    16     7s fabric too over…│
+│                                                                                              ││  wait-06  research-batch low       32     2s hardware out of…│
+│                                                                                              ││  wait-09  research-batch low        8     1s -               │
+│                                                                                              ││                                                              │
+│                                                                                              ││                                                              │
+│                                                                                              ││                                                              │
+│                                                                                              │└──────────────────────────────────────────────────────────────┘
+│                                                                                              │┌   events: following ─────────────────────────────────────────┐
+│                                                                                              ││   0:05:44 notice    release requested of alloc-0003          │
+│                                                                                              ││   0:06:02 submit    arrival 17 is handed in                  │
+│                                                                                              ││   0:06:20 note      a sample is taken                        │
+│                                                                                              ││   0:06:38 signal    bg-0: the job writes a checkpoint        │
+│                                                                                              ││   0:06:56 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│                                                                                              ││!! 0:07:15 VIOLATION invariant broken: [safety] gpu_held_twic…│
+│                                                                                              ││   0:07:33 fault     fault 3 of the plan strikes              │
+│                                                                                              ││   0:07:51 decide    bg-0: placed (cycle 12)                  │
+│· free  ∘ avoid  × down  ▒ reserved  ◌ committing  █ running  s spare  ░ releasing            ││   0:08:09 fault     fault 3 of the plan is repaired          │
+│no workload's cells are on show at this zoom                                                  ││!  0:08:27 WARNING   warning slow-cycle: the cycle took 1 400…│
+│                                                                                              ││   0:08:45 notice    release requested of alloc-0003          │
+│──────────────────────────────────────────────────────────────────────────────────────────────││   0:09:03 submit    arrival 17 is handed in                  │
+│the cursor is on no cell                                                                      ││   0:09:21 note      a sample is taken                        │
+│arrows or hjkl move it; Enter zooms in, Backspace out                                         ││   0:09:40 signal    bg-0: the job writes a checkpoint        │
+│                                                                                              ││   0:09:58 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│                                                                                              ││!! 0:10:16 VIOLATION invariant broken: [safety] gpu_held_twic…│
+│                                                                                              ││   0:10:34 fault     fault 3 of the plan strikes              │
+│                                                                                              ││   0:10:52 decide    bg-0: placed (cycle 12)                  │
+│                                                                                              ││   0:11:10 fault     fault 3 of the plan is repaired          │
+│                                                                                              ││!  0:11:28 WARNING   warning slow-cycle: the cycle took 1 400…│
+│                                                                                              ││   0:11:46 notice    release requested of alloc-0003          │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────────┘
+ simulation nvl72-mixed │ t 0:12:05 │ speed 60x │ running │ following │ lag none
+ GPUs 1152: 375 running, 224 committing, 23 down │ 12 pending │ fragmentation 12.5%

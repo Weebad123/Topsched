@@ -640,6 +640,15 @@ impl Layout {
         }
     }
 
+    /// The block the NVLink domain `domain` is in; `None` if the
+    /// cluster has no such NVLink domain.
+    #[must_use]
+    pub fn block_of_nvlink_domain(&self, domain: DomainId) -> Option<DomainId> {
+        let place = *self.nvlink_of_domain.get(domain.get() as usize)?;
+        let block = *self.block_of_nvlink.get(place as usize)?;
+        Some(self.blocks.get(block as usize)?.domain)
+    }
+
     /// The block `node` is in, if it is in one: a node without GPUs
     /// may be under no NVLink domain.
     #[must_use]

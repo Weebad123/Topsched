@@ -26,6 +26,7 @@
 //! | --- | --- |
 //! | [`model`] | [`Layout`](model::Layout): where each part of a cluster goes on screen. [`Frame`](model::Frame): what each cell shows at one moment, built from a [`FrameInput`](model::FrameInput). The three sources, each a [`FrameSource`](model::FrameSource): [`SimFeed`](model::SimFeed), [`ReplayFeed`](model::ReplayFeed) and [`LiveFeed`](model::LiveFeed). [`History`](model::History): the frames of a session, kept to go back to. |
 //! | [`export`] | The picture written down for other tools, with or without the feature `tui`: a frame or a placement as [JSON](export::json), a topology or a placement as [Graphviz DOT](export::dot), occupancy and free capacity as [text and CSV heatmaps](export::heatmap), and charts as [SVG](export::svg). |
+//! | `tui` | With the feature `tui`, which is on unless it is turned off: the terminal UI — the cluster, the queues and the event log side by side, moved about in with the keyboard — and the entry points `run_sim`, `run_replay` and `run_live`. |
 //!
 //! # Errors
 //!
@@ -45,7 +46,8 @@ pub use topsched_simulator;
 
 pub mod export;
 pub mod model;
-// Coming next: `tui`, behind the feature "tui".
+#[cfg(feature = "tui")]
+pub mod tui;
 
 /// Why the visualisation could not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]

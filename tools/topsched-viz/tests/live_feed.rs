@@ -383,3 +383,41 @@ async fn a_feed_that_is_stopped_ends_and_one_that_cannot_start_says_why() {
     assert!(begun.elapsed() < Duration::from_secs(20));
     runtime.shutdown().await;
 }
+
+/// A feed follows through a client it is given, as through one it
+/// connects itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_feed_follows_through_a_client_it_is_given() {
+    use topsched_viz::model::{ClockKind, SourceMode};
+
+    let runtime = server().await;
+    let client = runtime.client().await.unwrap();
+    let endpoint = client.endpoint().to_owned();
+    assert_eq!(endpoint, format!("http://{}", runtime.grpc_addr()));
+    let mut config = feed_config(&runtime);
+    // Whatever the settings say of a client, the one given is used.
+    config.client.endpoint = "http://127.0.0.1:1".to_owned();
+    config.client.token = None;
+    let mut feed = tokio::task::spawn_blocking(move || LiveFeed::with_client(client, config))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(feed.mode(), SourceMode::Live);
+    assert_eq!(feed.mode().clock(), ClockKind::Wall);
+    assert_eq!((feed.current_speed(), feed.is_paused()), (None, false));
+    assert!(
+        feed.describe().starts_with(&format!("live {endpoint}")),
+        "{}",
+        feed.describe()
+    );
+    let input = poll_until(&mut feed, LONG, |_| true)
+        .await
+        .expect("a first input");
+    assert_eq!(input.summary.gpus_total, 256);
+    assert!(input.health.is_none());
+    feed.control(ControlCmd::Stop).unwrap();
+    tokio::task::spawn_blocking(move || drop(feed))
+        .await
+        .unwrap();
+    runtime.shutdown().await;
+}

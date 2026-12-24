@@ -1,6 +1,8 @@
 //! What the tests of the feeds share: a small scenario, and the
 //! fingerprint two inputs of one moment are compared by.
 
+#![allow(dead_code)]
+
 use serde_json::json;
 
 use topsched_testkit::invariants::canonical_json;

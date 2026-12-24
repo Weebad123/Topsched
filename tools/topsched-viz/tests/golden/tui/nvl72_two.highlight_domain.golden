@@ -1,0 +1,48 @@
+┌ ▸ cluster / su0 ─────────────────────────────────────────────────────────────────────────────┐┌   queues: 12 waiting, by wait ───────────────────────────────┐
+│┌su0/rack0─────────┐ ┌su0/rack1─────────┐ ┌su0/rack2─────────┐                                ││queue                         pending  running standing       │
+││node0 [██|██|██|██] │node0  ▓▓ ▓▓ ▓▓ ▓▓│ │node0  ░░ ░░ ░░ ░░│                                ││research-batch                      4        6    72.5%       │
+││node1 [██|██|██|██] │node1  ▓▓ ▓▓ ▓▓ ▓▓│ │node1  ░░ ░░ ░░ ░░│                                ││research-prod                       4        6   128.7%       │
+││node2 [██|██|██|██] │node2  ▓▓ ▓▓ ▓▓ ▓▓│ │node2  ░░ ░░ ░░ ░░│                                ││platform                            4        6     0.0%       │
+││node3 [██|██|██|██] │node3  ▓▓ ▓▓ ▓▓ ▓▓│ │node3  ░░ ░░ ░░ ░░│                                ││                                                              │
+││node4 [██|██|██|██] │node4  ▓▓ ▓▓ ▓▓ ▓▓│ │node4  ░░ ░░ ░░ ░░│                                ││  workload queue          class   gpus  wait▼ why it waits    │
+││node5 [██|██|██|██] │node5  ▓▓ ▓▓ ▓▓ ▓▓│ │node5  ░░ ░░ ░░ ░░│                                ││> wait-10  research-prod  normal   128  1d00h reserved for an…│
+││node6 [██|██|██|██] │node6  ◌◌ ◌◌ ◌◌ ◌◌│ │node6  ░░ ░░ ░░ ░░│                                ││  wait-00  research-batch low        8  1h02m over quota      │
+││node7 [██|██|██|██] │node7  ◌◌ ◌◌ ◌◌ ◌◌│ │node7  ░░ ░░ ░░ ░░│                                ││  wait-02  platform       high       1 15m12s no NVLink domai…│
+││node8 [██|██|██|██] │node8  ◌◌ ◌◌ ◌◌ ◌◌│ │node8  ░░ ░░ ░░ ░░│                                ││  wait-07  research-prod  normal     2 10m00s fabric plane do…│
+││node9 [██|██|██|██] │node9  ◌◌ ◌◌ ◌◌ ◌◌│ │node9  ░░ ░░ ░░ ░░│                                ││  wait-11  platform       high      16  4m10s waiting for a p…│
+││node10 ██ ██ ██ ██│ │node10 ◌◌ ◌◌ ◌◌ ◌◌│ │node10 ░░ ░░ ░░ ░░│                                ││  wait-05  platform       high       4  3m06s not enough band…│
+││node11 ██ ██ ██ ██│ │node11 ◌◌ ◌◌ ◌◌ ◌◌│ │node11 ░░ ░░ ░░ ░░│                                ││  wait-03  research-batch low      144  1m00s rails cannot be…│
+││node12 ██ ██ ██ ██│ │node12 ▓▓ ▓▓ ▓▓ ▓▓│ │node12 ◌◌ ◌◌ ◌◌ ◌◌│                                ││  wait-01  research-prod  normal    72    45s not enough free…│
+││node13 ██ ██ ██ ██│ │node13 ▓▓ ▓▓ ▓▓ ▓▓│ │node13 ◌◌ ◌◌ ◌◌ ◌◌│                                ││  wait-08  platform       high      64    30s constraints can…│
+││node14 ██ ██ ██ ██│ │node14 ▓▓ ▓▓ ▓▓ ▓▓│ │node14 ◌◌ ◌◌ ◌◌ ◌◌│                                ││─ selected ───────────────────────────────────────────────────│
+││node15 ██ ██ ██ ss│ │node15 ▓▓ ▓▓ ▓▓ ▓▓│ │node15 ◌◌ ◌◌ ◌◌ ◌◌│                                ││workload bg-0  slot 0                                         │
+││node16 ▓▓ ▓▓ ▓▓ ▓▓│ │node16 ░░ ░░ ░░ ░░│ │node16 ◌◌ ◌◌ ◌◌ ◌◌│                                ││holds 40 GPUs by bg-0 (running)                               │
+││node17 ▓▓ ▓▓ ▓▓ ▓▓│ │node17 ░░ ░░ ░░ ░░│ │node17 ◌◌ ◌◌ ◌◌ ◌◌│                                ││in 1 NVLink domains: su0/rack0                                │
+│└──────────────────┘ └──────────────────┘ └──────────────────┘                                ││decision: placed, scope su0/rack0, score 734                  │
+│┌su0/rack3─────────┐ ┌su0/rack4─────────┐ ┌su0/rack5─────────┐                                ││  hops 700, oversub-crossings 34                              │
+││node0  ◌◌ ◌◌ ◌◌ ◌◌│ │node0  ▓▓ ▓▓ ▓▓ ▓▓│ │node0  ██ ██ ██ ██│                                │└────────────────────────────────────────────────── 1-9 of 12 ─┘
+││node1  ◌◌ ◌◌ ◌◌ ◌◌│ │node1  ▓▓ ▓▓ ▓▓ ▓▓│ │node1  ██ ██ ██ ██│                                │┌   events: following ─────────────────────────────────────────┐
+││node2  ◌◌ ◌◌ ◌◌ ◌◌│ │node2  ▓▓ ▓▓ ▓▓ ▓▓│ │node2  ██ ██ ██ ██│                                ││   0:05:44 notice    release requested of alloc-0003          │
+││node3  ◌◌ ◌◌ ◌◌ ◌◌│ │node3  ▓▓ ▓▓ ▓▓ ▓▓│ │node3  ██ ██ ██ ██│                                ││   0:06:02 submit    arrival 17 is handed in                  │
+││node4  ◌◌ ◌◌ ◌◌ ◌◌│ │node4  ▓▓ ▓▓ ▓▓ ▓▓│ │node4  ██ ██ ██ ██│                                ││   0:06:20 note      a sample is taken                        │
+││node5  ◌◌ ◌◌ ◌◌ ◌◌│ │node5  ▓▓ ▓▓ ▓▓ ▓▓│ │node5  ██ ██ ██ ██│                                ││   0:06:38 signal    bg-0: the job writes a checkpoint        │
+││node6  ◌◌ ◌◌ ◌◌ ◌◌│ │node6  ◌◌ ◌◌ ◌◌ ◌◌│ │node6  ██ ██ ██ ██│                                ││   0:06:56 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+││node7  ◌◌ ◌◌ ◌◌ ◌◌│ │node7  ◌◌ ◌◌ ◌◌ ◌◌│ │node7  ██ ██ ██ ██│                                ││!! 0:07:15 VIOLATION invariant broken: [safety] gpu_held_twic…│
+││node8  ▓▓ ▓▓ ▓▓ ▓▓│ │node8  ◌◌ ◌◌ ◌◌ ◌◌│ │node8  ██ ██ ██ ██│                                ││   0:07:33 fault     fault 3 of the plan strikes              │
+││node9  ▓▓ ▓▓ ▓▓ ▓▓│ │node9  ◌◌ ◌◌ ◌◌ ◌◌│ │node9  ██ ██ ██ ██│                                ││   0:07:51 decide    bg-0: placed (cycle 12)                  │
+│· free  ∘ avoid  × down  ▒ reserved  ◌ committing  █ running  s spare  ░ releasing            ││   0:08:09 fault     fault 3 of the plan is repaired          │
+│██ bg-0  ██ bg-1  ██ bg-10  ██ bg-11  ▓▓ bg-2  ▓▓ bg-3  ▓▓ bg-4  ▓▓ bg-5  ▓▓ bg-6  ▓▓ bg-7    ││!  0:08:27 WARNING   warning slow-cycle: the cycle took 1 400…│
+│▓▓ bg-9                                                                                       ││   0:08:45 notice    release requested of alloc-0003          │
+│──────────────────────────────────────────────────────────────────────────────────────────────││   0:09:03 submit    arrival 17 is handed in                  │
+│gpu 0: gb200 on node 0, in su0/rack0          │ workload bg-0  slot 0                         ││   0:09:21 note      a sample is taken                        │
+│running rank 0 (worker) of bg-0               │ holds 40 GPUs by bg-0 (running)               ││   0:09:40 signal    bg-0: the job writes a checkpoint        │
+│held by bg-0 (running)                        │ in 1 NVLink domains: su0/rack0                ││   0:09:58 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│sends through nic 0: rail 0, plane 0          │ decision: placed, scope su0/rack0, score 734  ││!! 0:10:16 VIOLATION invariant broken: [safety] gpu_held_twic…│
+│health: healthy, placeable, risk 0            │   hops 700, oversub-crossings 34              ││   0:10:34 fault     fault 3 of the plan strikes              │
+│                                              │                                               ││   0:10:52 decide    bg-0: placed (cycle 12)                  │
+│                                              │                                               ││   0:11:10 fault     fault 3 of the plan is repaired          │
+│                                              │                                               ││!  0:11:28 WARNING   warning slow-cycle: the cycle took 1 400…│
+│                                              │                                               ││   0:11:46 notice    release requested of alloc-0003          │
+└──────────────────────────────────────────────────────────────────────────── rows 1-31 of 60 ─┘└──────────────────────────────────────────────────────────────┘
+ simulation nvl72-mixed │ t 0:12:05 │ speed 60x │ running │ following │ lag none
+ GPUs 1152: 375 running, 224 committing, 23 down │ 12 pending │ fragmentation 12.5%                                                              selected bg-0

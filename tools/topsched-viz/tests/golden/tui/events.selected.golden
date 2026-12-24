@@ -1,0 +1,48 @@
+┌   cluster ───────────────────────────────────────────────────────────────────────────────────┐┌   queues: 12 waiting, by wait ───────────────────────────────┐
+│┌su0────────────────────┐ ┌su1────────────────────┐                                           ││queue                         pending  running standing       │
+││█× ██ █× ██ ██ █× █× █×│ │█× ▅× ·× ·· ·× ·× ·× ·×│                                           ││research-batch                      4        6    72.5%       │
+│└───────────────────────┘ └───────────────────────┘                                           ││research-prod                       4        6   128.7%       │
+│                                                                                              ││platform                            4        6     0.0%       │
+│                                                                                              ││                                                              │
+│                                                                                              ││  workload queue          class   gpus  wait▼ why it waits    │
+│                                                                                              ││  wait-10  research-prod  normal   128  1d00h reserved for an…│
+│                                                                                              ││> wait-00  research-batch low        8  1h02m over quota      │
+│                                                                                              ││  wait-02  platform       high       1 15m12s no NVLink domai…│
+│                                                                                              ││  wait-07  research-prod  normal     2 10m00s fabric plane do…│
+│                                                                                              ││  wait-11  platform       high      16  4m10s waiting for a p…│
+│                                                                                              ││  wait-05  platform       high       4  3m06s not enough band…│
+│                                                                                              ││  wait-03  research-batch low      144  1m00s rails cannot be…│
+│                                                                                              ││  wait-01  research-prod  normal    72    45s not enough free…│
+│                                                                                              ││─ selected ───────────────────────────────────────────────────│
+│                                                                                              ││workload wait-00                                              │
+│                                                                                              ││holds no GPUs                                                 │
+│                                                                                              ││waits 1h02m for 8 GPUs in research-batch (low)                │
+│                                                                                              ││decision: pending                                             │
+│                                                                                              ││why: over quota x3 at nvlink-domain: largest free group is 4  │
+│                                                                                              ││why: reserved for another                                     │
+│                                                                                              │└────────────────────────────────────────────────── 1-8 of 12 ─┘
+│                                                                                              │┌ ▸ events: following, about wait-00 ──────────────────────────┐
+│                                                                                              ││   0:00:54 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│                                                                                              ││   0:03:55 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│                                                                                              ││   0:06:56 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│                                                                                              ││   0:09:58 decide    wait-00: pending (cycle 70): QUOTA_EXCEE…│
+│                                                                                              ││                                                              │
+│                                                                                              ││                                                              │
+│                                                                                              ││                                                              │
+│                                                                                              ││                                                              │
+│· free  ∘ avoid  × down  ▒ reserved  ◌ committing  █ running  s spare  ░ releasing            ││                                                              │
+│no workload's cells are on show at this zoom                                                  ││                                                              │
+│                                                                                              ││                                                              │
+│──────────────────────────────────────────────────────────────────────────────────────────────││                                                              │
+│the cursor is on no cell                      │ workload wait-00                              ││                                                              │
+│arrows or hjkl move it; Enter zooms in, Backs…│ holds no GPUs                                 ││                                                              │
+│                                              │ waits 1h02m for 8 GPUs in research-batch (low)││                                                              │
+│                                              │ decision: pending                             ││                                                              │
+│                                              │ why: over quota x3 at nvlink-domain: largest …││                                                              │
+│                                              │ why: reserved for another                     ││                                                              │
+│                                              │                                               ││                                                              │
+│                                              │                                               ││                                                              │
+│                                              │                                               ││                                                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────────┘
+ simulation nvl72-mixed │ t 0:12:05 │ speed 60x │ running │ following │ lag none
+ GPUs 1152: 375 running, 224 committing, 23 down │ 12 pending │ fragmentation 12.5%                                                           selected wait-00

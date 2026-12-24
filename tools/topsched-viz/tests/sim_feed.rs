@@ -406,7 +406,7 @@ fn a_poll_never_carries_out_more_events_than_its_budget() {
     let budget = PollBudget::events(1_000_000).within(Duration::ZERO);
     let _ = feed.poll(budget);
     assert!(
-        (1..=128).contains(&feed.last_poll_events()),
+        (1..=16).contains(&feed.last_poll_events()),
         "{}",
         feed.last_poll_events()
     );

@@ -575,6 +575,13 @@ impl RuntimeClient {
         })
     }
 
+    /// The endpoint the client was made for: the server's URI, as the
+    /// client's settings had it.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.inner.endpoint
+    }
+
     /// The policy the client retries by, and the randomness of its
     /// waits.
     #[must_use]

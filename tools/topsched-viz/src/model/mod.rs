@@ -64,17 +64,25 @@ pub mod history;
 pub mod layout;
 
 pub use self::feed::{
-    ControlCmd, FrameSource, Gap, GapStream, LiveFeed, LiveFeedConfig, PollBudget, ReplayFeed,
-    SimCollector, SimFeed, SourceControls, SourceStatus, SourceUpdate, Speed, StepKind,
+    ClockKind, ControlCmd, FrameSource, Gap, GapStream, LiveFeed, LiveFeedConfig, PollBudget,
+    ReplayFeed, SimCollector, SimFeed, SourceControls, SourceMode, SourceStatus, SourceUpdate,
+    Speed, StepKind,
 };
 
 pub use self::frame::{
     CellChange, CellState, DomainAggregate, DomainDetail, EventKind, EventRow, EventsDiff, Frame,
-    FrameDiff, FrameInput, GpuDetail, GpuHealth, JobSlots, PendingRow, QueueRow, ReservationInfo,
-    RowsDiff, StateCounts, SummaryRow, WorkloadDetail, WorkloadPresence, MAX_RECENT_EVENTS,
-    MAX_SLOTS, OTHER_SLOT, REPORTED_FRAGMENTATION_GROUP, REPORTED_FRAGMENTATION_LEVEL,
+    FrameDiff, FrameInput, GpuDetail, GpuHealth, JobSlots, NicDetail, PendingRow, QueueRow,
+    ReservationInfo, RowsDiff, StateCounts, SummaryRow, WorkloadDetail, WorkloadPresence,
+    MAX_RECENT_EVENTS, MAX_SLOTS, OTHER_SLOT, REPORTED_FRAGMENTATION_GROUP,
+    REPORTED_FRAGMENTATION_LEVEL,
 };
 pub use self::history::{History, DEFAULT_CAP_BYTES, DEFAULT_KEYFRAME_EVERY};
 pub use self::layout::{
     Block, CellPos, CellTarget, GroupBox, Label, Layout, Zoom, ZoomLayout, WIDTH_BUCKET,
 };
+
+/// The scheduler's own names for things, as the model's values carry
+/// them: what a view needs to name a cell, a workload or a reason
+/// without reaching past the model.
+pub use topsched_core::model::ids::{AllocationId, DomainId, GpuId, NicId, NodeId, WorkloadId};
+pub use topsched_core::model::reasons::{Reason, ReasonCode};

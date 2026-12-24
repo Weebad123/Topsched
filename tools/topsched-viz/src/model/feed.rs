@@ -9,6 +9,11 @@
 //! | [`ReplayFeed`] | a recorded simulation, run again | virtual | pause, step, speed, seek, stop |
 //! | [`LiveFeed`] | a topsched server | the wall's | stop |
 //!
+//! A source also says what [mode](SourceMode) it is, whose
+//! [clock](ClockKind) its times are on, and — if it has the controls
+//! — its speed and whether it is paused: what an interface puts in
+//! its status bar.
+//!
 //! Whoever draws owns the loop. It calls [`poll`](FrameSource::poll)
 //! as often as it draws, and a poll never takes long: it does at most
 //! what its [`PollBudget`] allows and returns — with a new input, or
@@ -342,6 +347,55 @@ pub struct SourceStatus {
     pub last_gap: Option<Gap>,
 }
 
+/// Whose clock a source's times are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClockKind {
+    /// Milliseconds from the start of a simulated run.
+    #[default]
+    Virtual,
+    /// Milliseconds since 1970, by a clock on a wall.
+    Wall,
+}
+
+/// What kind of source a [`FrameSource`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceMode {
+    /// A simulation as it runs.
+    Simulation,
+    /// A recorded simulation, run again.
+    Replay,
+    /// A live server.
+    Live,
+    /// Something else that hands out frames.
+    #[default]
+    Other,
+}
+
+impl SourceMode {
+    /// The mode in a word, as in "not available in live mode".
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Simulation => "simulation",
+            Self::Replay => "replay",
+            Self::Live => "live",
+            Self::Other => "this",
+        }
+    }
+
+    /// Whose clock the mode's times are on: a wall's for a live
+    /// server, the run's own otherwise.
+    #[must_use]
+    pub const fn clock(self) -> ClockKind {
+        match self {
+            Self::Live => ClockKind::Wall,
+            Self::Simulation | Self::Replay | Self::Other => ClockKind::Virtual,
+        }
+    }
+}
+
 /// Something that hands out the cluster, a moment at a time. See the
 /// [module documentation](self).
 pub trait FrameSource: Send {
@@ -373,6 +427,24 @@ pub trait FrameSource: Send {
     /// so, which is what this does unless it is written.
     fn status(&self) -> SourceStatus {
         SourceStatus::default()
+    }
+
+    /// What kind of source this is: what an interface calls it, and
+    /// whose clock its times are on. [`SourceMode::Other`] unless it
+    /// is written.
+    fn mode(&self) -> SourceMode {
+        SourceMode::Other
+    }
+
+    /// The speed time passes at, for a source that has the control;
+    /// `None` for one whose time is not its own.
+    fn current_speed(&self) -> Option<Speed> {
+        None
+    }
+
+    /// Whether the source stands still because it was told to.
+    fn is_paused(&self) -> bool {
+        false
     }
 }
 
@@ -505,6 +577,15 @@ fn decision_text(record: &DecisionRecord) -> String {
     text
 }
 
+/// The kind of a notice's line: a warning's own, so that it stands
+/// out, and a notice's otherwise.
+fn notice_kind(notice: &Notice) -> EventKind {
+    match notice {
+        Notice::Warning { .. } => EventKind::Warning,
+        _ => EventKind::Notice,
+    }
+}
+
 /// A notice in a line, and the workload it is about if it names one.
 fn notice_row(notice: &Notice) -> (Option<WorkloadId>, String) {
     match notice {
@@ -612,7 +693,7 @@ impl Observer for SimCollector {
     fn on_violation(&mut self, violation: &Violation) {
         self.with(|seen| {
             seen.row(
-                EventKind::Note,
+                EventKind::Violation,
                 None,
                 format!("invariant broken: {violation}"),
             );
@@ -644,8 +725,10 @@ fn held_gpus<'a>(allocations: impl Iterator<Item = &'a Allocation>) -> (u32, u32
 // ---------------------------------------------------------------------
 
 /// How many events are carried out between two looks at the clock on
-/// the wall.
-const BATCH: u64 = 128;
+/// the wall. Few, so that a poll with a budget of time gives way soon
+/// however slow the simulation is: at least one batch is run, and a
+/// poll may run over its time by one.
+const BATCH: u64 = 16;
 
 /// What running a simulation on came to.
 enum Ran {
@@ -1217,6 +1300,18 @@ impl FrameSource for SimFeed {
         self.topology.clone()
     }
 
+    fn mode(&self) -> SourceMode {
+        SourceMode::Simulation
+    }
+
+    fn current_speed(&self) -> Option<Speed> {
+        Some(self.speed)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     fn describe(&self) -> String {
         let speed = match self.speed {
             Speed::Max => "as fast as possible".to_owned(),
@@ -1502,6 +1597,18 @@ impl FrameSource for ReplayFeed {
         self.topology.clone()
     }
 
+    fn mode(&self) -> SourceMode {
+        SourceMode::Replay
+    }
+
+    fn current_speed(&self) -> Option<Speed> {
+        Some(self.feed.speed)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.feed.paused
+    }
+
     fn describe(&self) -> String {
         let seeking = self
             .seeking
@@ -1656,7 +1763,7 @@ impl LiveWorker {
             GapStream::Decisions => "decisions",
         };
         self.row(
-            EventKind::Note,
+            EventKind::Warning,
             None,
             format!("gap: the {name} of cycles {from} to {to} were missed"),
         );
@@ -1666,7 +1773,7 @@ impl LiveWorker {
         match item {
             NoticeItem::Notice(_, notice) => {
                 let (workload, text) = notice_row(&notice);
-                self.row(EventKind::Notice, workload, text);
+                self.row(notice_kind(&notice), workload, text);
             }
             NoticeItem::Gap { from, to } => self.gap(GapStream::Notices, from, to),
         }
@@ -1877,7 +1984,11 @@ impl LiveWorker {
             }
             Err(error) => {
                 self.failures += 1;
-                self.row(EventKind::Note, None, format!("a refresh failed: {error}"));
+                self.row(
+                    EventKind::Warning,
+                    None,
+                    format!("a refresh failed: {error}"),
+                );
                 if self.failures >= self.config.max_failures.max(1) {
                     return Err(format!(
                         "the server does not answer: {} refreshes in a row failed, the last \
@@ -1904,14 +2015,18 @@ enum Wire {
 /// server is gone.
 async fn follow(
     config: LiveFeedConfig,
+    connected: Option<RuntimeClient>,
     started: SyncSender<core::result::Result<Arc<Topology>, String>>,
     out: SyncSender<LiveMessage>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) {
     let setup = async {
-        let client = RuntimeClient::connect(config.client.clone())
-            .await
-            .map_err(|error| format!("connecting: {error}"))?;
+        let client = match connected {
+            Some(client) => client,
+            None => RuntimeClient::connect(config.client.clone())
+                .await
+                .map_err(|error| format!("connecting: {error}"))?,
+        };
         let spec = client
             .topology_spec()
             .await
@@ -2057,6 +2172,30 @@ impl LiveFeed {
     /// [`VizError::Io`] if the thread or its runtime cannot be
     /// started.
     pub fn start(config: LiveFeedConfig) -> Result<Self> {
+        Self::spawn(config, None)
+    }
+
+    /// Starts following the server `client` is connected to, as
+    /// [`start`](Self::start) does for one it connects to itself. Of
+    /// `config`, the client's settings are not looked at but for the
+    /// endpoint, which is what the feed calls the server.
+    ///
+    /// The feed uses the client from its own thread. The runtime the
+    /// client was connected on must go on running for as long as the
+    /// feed lives: a client's connection is driven by a task of that
+    /// runtime. A caller on a multi-threaded runtime need do nothing;
+    /// one that blocks a single-threaded runtime's only thread on the
+    /// feed starves the connection.
+    ///
+    /// # Errors
+    ///
+    /// As [`start`](Self::start), but for connecting.
+    pub fn with_client(client: RuntimeClient, mut config: LiveFeedConfig) -> Result<Self> {
+        config.client.endpoint = client.endpoint().to_owned();
+        Self::spawn(config, Some(client))
+    }
+
+    fn spawn(config: LiveFeedConfig, connected: Option<RuntimeClient>) -> Result<Self> {
         let endpoint = config.client.endpoint.clone();
         let timeout = config.connect_timeout;
         let (started, starting) = std::sync::mpsc::sync_channel(1);
@@ -2067,7 +2206,7 @@ impl LiveFeed {
             .build()?;
         let thread = std::thread::Builder::new()
             .name("topsched-viz-live".to_owned())
-            .spawn(move || runtime.block_on(follow(config, started, out, stopping)))?;
+            .spawn(move || runtime.block_on(follow(config, connected, started, out, stopping)))?;
         let failed = match starting.recv_timeout(timeout) {
             Ok(Ok(topology)) => {
                 return Ok(Self {
@@ -2179,6 +2318,10 @@ impl FrameSource for LiveFeed {
 
     fn topology(&self) -> Arc<Topology> {
         self.topology.clone()
+    }
+
+    fn mode(&self) -> SourceMode {
+        SourceMode::Live
     }
 
     fn describe(&self) -> String {

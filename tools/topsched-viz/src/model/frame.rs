@@ -71,7 +71,7 @@ use topsched_core::model::ids::{
     AllocationId, DomainId, GpuId, NicId, NodeId, PlaneId, PriorityClassName, QueueId, RailId,
     ReservationId, Revision, Timestamp, WorkloadId,
 };
-use topsched_core::model::reasons::ReasonCode;
+use topsched_core::model::reasons::{Reason, ReasonCode};
 use topsched_core::model::reservation::{Reservation, ReservationState};
 use topsched_core::model::topology::TopologyLevel;
 use topsched_core::placement::ScoreBreakdown;
@@ -410,6 +410,21 @@ pub enum EventKind {
     Fault,
     /// Anything else worth a line.
     Note,
+    /// Something is not as it should be, and whoever watches should
+    /// know: a warning of the scheduler's, events a stream missed, a
+    /// refresh that failed.
+    Warning,
+    /// An invariant of the scheduler was found broken.
+    Violation,
+}
+
+impl EventKind {
+    /// Whether the event is one that must not be overlooked: a
+    /// warning or a violation.
+    #[must_use]
+    pub const fn is_alarm(self) -> bool {
+        matches!(self, Self::Warning | Self::Violation)
+    }
 }
 
 /// A line of the event log.
@@ -884,8 +899,31 @@ pub struct WorkloadDetail {
     pub scope: Option<DomainId>,
     /// How the scheduler scored the placement, by that decision.
     pub score: Option<ScoreBreakdown>,
+    /// The scheduler's first reasons, by that decision: why the
+    /// workload waits, if it does.
+    pub top_reasons: Vec<Reason>,
     /// Its row among the waiting, if it waits.
     pub pending: Option<PendingRow>,
+}
+
+/// Everything about one NIC.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NicDetail {
+    /// The NIC.
+    pub nic: NicId,
+    /// The node it is in.
+    pub node: NodeId,
+    /// Its rail.
+    pub rail: RailId,
+    /// Its plane.
+    pub plane: PlaneId,
+    /// The PCIe switch it is on.
+    pub pcie_switch: DomainId,
+    /// The ranks that send through it, as the scheduler assigned
+    /// them: the workload, the rank and its GPU, in the order of the
+    /// workloads' IDs and then of the ranks. Empty in a frame with
+    /// nothing behind it.
+    pub ranks: Vec<(WorkloadId, u32, GpuId)>,
 }
 
 // ---------------------------------------------------------------------
@@ -1594,8 +1632,57 @@ impl Frame {
             decision: decision.map(|record| record.kind),
             scope: decision.and_then(|record| record.scope),
             score: decision.and_then(|record| record.score.clone()),
+            top_reasons: decision.map_or_else(Vec::new, |record| record.top_reasons.clone()),
             pending: pending.cloned(),
         })
+    }
+
+    /// Everything about `nic`: where it is, and the ranks that send
+    /// through it.
+    ///
+    /// # Errors
+    ///
+    /// [`VizError::UnknownEntity`] if the cluster has no such NIC.
+    pub fn nic_detail(&self, nic: NicId) -> Result<NicDetail> {
+        let found = self
+            .topology
+            .nic(nic)
+            .ok_or_else(|| VizError::UnknownEntity(format!("nic/{nic}")))?;
+        let mut ranks: Vec<(WorkloadId, u32, GpuId)> = self
+            .allocations
+            .values()
+            .filter(|allocation| !allocation.state().is_terminal())
+            .flat_map(|allocation| {
+                allocation
+                    .ranks()
+                    .iter()
+                    .filter(|rank| rank.nic == Some(nic))
+                    .map(|rank| (allocation.workload().clone(), rank.rank, rank.gpu))
+            })
+            .collect();
+        ranks.sort();
+        Ok(NicDetail {
+            nic,
+            node: found.node(),
+            rail: found.rail(),
+            plane: found.plane(),
+            pcie_switch: found.pcie_switch(),
+            ranks,
+        })
+    }
+
+    /// The allocation `workload` holds GPUs by, as
+    /// [`workload_detail`](Self::workload_detail) picks it: the one
+    /// that is not being released, if it has several. `None` if it
+    /// holds nothing, and in a frame with nothing behind it.
+    #[must_use]
+    pub fn allocation_of(&self, workload: &WorkloadId) -> Option<&Allocation> {
+        self.allocations
+            .values()
+            .filter(|allocation| {
+                allocation.workload() == workload && !allocation.state().is_terminal()
+            })
+            .max_by_key(|allocation| allocation.state() != AllocationState::Releasing)
     }
 }
 

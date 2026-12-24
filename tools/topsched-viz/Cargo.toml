@@ -29,12 +29,15 @@ serde = { version = "1", features = ["derive"] }
 # The JSON exports are `serde_json` values.
 serde_json = "1"
 thiserror = "2"
+# The terminal UI: widgets and buffers, and through its crossterm
+# backend the terminal itself — raw mode, the alternate screen, keys.
+ratatui = { version = "0.30", optional = true, default-features = false, features = ["crossterm"] }
 
 [features]
 default = ["tui"]
 # `tui`: the terminal UI. Without it the crate is the model and the
 # exports, with nothing that touches a terminal.
-tui = []
+tui = ["dep:ratatui"]
 
 [dev-dependencies]
 # Generated clusters, fixtures, occupancy, health noise, golden files
@@ -42,6 +45,8 @@ tui = []
 topsched-testkit = { path = "../../simulation/topsched-testkit" }
 # Every SVG the exports write is parsed, to see that it is well-formed.
 quick-xml = "0.42"
+# The screens of the terminal UI are drawn on its test backend.
+ratatui = { version = "0.30", default-features = false }
 # The server the live feed's test follows: store, engine and API on
 # loopback sockets, with an agent beside them.
 topsched-runtime = { path = "../../runtime/topsched-runtime", features = ["client", "embedded", "testing"] }
@@ -52,3 +57,20 @@ tokio = { version = "1", default-features = false, features = ["macros", "rt-mul
 [[bench]]
 name = "viz"
 harness = false
+
+# The terminal UI's tests, on ratatui's test backend.
+[[test]]
+name = "tui_screens"
+required-features = ["tui"]
+
+[[test]]
+name = "tui_keys"
+required-features = ["tui"]
+
+[[test]]
+name = "tui_panic"
+required-features = ["tui"]
+
+[[test]]
+name = "tui_speed"
+required-features = ["tui"]

@@ -1,0 +1,48 @@
++ > cluster -----------------------------------------------------------------------------------++   queues: 12 waiting, by wait -------------------------------+
+|+su0--------------------+ +su1------+ > keys (any key closes this) ------------------------------------------------------+    pending  running standing       |
+||@x @@ @x @@ @@ @x @x @x| |@x *x .x | everywhere:                                                                        |          4        6    72.5%       |
+|+-----------------------+ +---------|   q          quit                                                                  |          4        6   128.7%       |
+|                                    |   Tab        move the focus to the next pane                                       |          4        6     0.0%       |
+|                                    |   ?          show or hide this help                                                |                                    |
+|                                    |   Space      pause the source, or let it go on                                     |class   gpus  waitv why it waits    |
+|                                    |   n          step one event (N: one cycle of the scheduler)                        |normal   128  1d00h reserved for an~|
+|                                    |   +          faster                                                                |low        8  1h02m over quota      |
+|                                    |   -          slower                                                                |high       1 15m12s no NVLink domai~|
+|                                    |   [          back one frame in history                                             |normal     2 10m00s fabric plane do~|
+|                                    |   ]          forward one frame in history                                          |high      16  4m10s waiting for a p~|
+|                                    |   {          back 60 frames                                                        |high       4  3m06s not enough band~|
+|                                    |   }          forward 60 frames                                                     |low      144  1m00s rails cannot be~|
+|                                    |   z          zoom in on what the cursor is on                                      |normal    72    45s not enough free~|
+|                                    |   Z          zoom out                                                              |high      64    30s constraints can~|
+|                                    |   /          search for a workload by its ID, and select it                        |normal    16     7s fabric too over~|
+|                                    |   f          follow the latest frame, or hold this one                             |low       32     2s hardware out of~|
+|                                    |   e          export the frame (and the selected workload's placement)              |low        8     1s -               |
+|                                    |   Esc        clear the selection                                                   |                                    |
+|                                    |                                                                                    |                                    |
+|                                    | cluster:                                                                           |                                    |
+|                                    |   arrows     move the cursor (also h, j, k, l)                                     |------------------------------------+
+|                                    |   Enter      zoom in; at a node, select the workload under the cursor              |------------------------------------+
+|                                    |   Backspace  zoom out                                                              |se requested of alloc-0003          |
+|                                    |   w          select the workload under the cursor                                  |al 17 is handed in                  |
+|                                    |                                                                                    |ple is taken                        |
+|                                    | queues:                                                                            | the job writes a checkpoint        |
+|                                    |   Up         the row above (also k)                                                |00: pending (cycle 70): QUOTA_EXCEE~|
+|                                    |   Down       the row below (also j)                                                |iant broken: [safety] gpu_held_twic~|
+|                                    |   s          sort by the wait, or by the size                                      | 3 of the plan strikes              |
+|                                    |   Enter      select the row's workload everywhere, and show what is known of it    | placed (cycle 12)                  |
+|. free  o avoid  x down  : reserved |                                                                                    | 3 of the plan is repaired          |
+|no workload's cells are on show at t| events:                                                                            |ng slow-cycle: the cycle took 1 400~|
+|                                    |   Up         scroll up, and stop following (also k, PageUp, Home)                  |se requested of alloc-0003          |
+|------------------------------------|   Down       scroll down (also j, PageDown)                                        |al 17 is handed in                  |
+|the cursor is on no cell            |   End        follow the newest events again                                        |ple is taken                        |
+|arrows or hjkl move it; Enter zooms |   0          show every kind of event                                              | the job writes a checkpoint        |
+|                                    |   1          show the decisions only                                               |00: pending (cycle 70): QUOTA_EXCEE~|
+|                                    |   2          show the notices only                                                 |iant broken: [safety] gpu_held_twic~|
+|                                    |   3          show the faults only                                                  | 3 of the plan strikes              |
+|                                    |   4          show the warnings and violations only                                 | placed (cycle 12)                  |
+|                                    |   o          show only the events about the selected workload, or all              | 3 of the plan is repaired          |
+|                                    +------------------------------------------------------------------------------------+ng slow-cycle: the cycle took 1 400~|
+|                                                                                              ||   0:11:46 notice    release requested of alloc-0003          |
++----------------------------------------------------------------------------------------------++--------------------------------------------------------------+
+ simulation nvl72-mixed | t 0:12:05 | speed 60x | running | following | lag none
+ GPUs 1152: 375 running, 224 committing, 23 down | 12 pending | fragmentation 12.5%
