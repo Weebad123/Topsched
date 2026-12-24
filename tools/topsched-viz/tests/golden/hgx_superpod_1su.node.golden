@@ -1,0 +1,16 @@
++~0/nvl0/node0/pcie0+
+|gpu 0 GGGG NNNNNNNN|
+|gpu 1 GGGG NNNNNNNN|
++-------------------+
++~0/nvl0/node0/pcie1+
+|gpu 2 GGGG NNNNNNNN|
+|gpu 3 GGGG NNNNNNNN|
++-------------------+
++~0/nvl0/node0/pcie2+
+|gpu 4 GGGG NNNNNNNN|
+|gpu 5 GGGG NNNNNNNN|
++-------------------+
++~0/nvl0/node0/pcie3+
+|gpu 6 GGGG NNNNNNNN|
+|gpu 7 GGGG NNNNNNNN|
++-------------------+

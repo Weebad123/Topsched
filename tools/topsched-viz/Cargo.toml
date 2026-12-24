@@ -1,10 +1,34 @@
 [package]
 name = "topsched-viz"
+description = "Watching topsched place workloads: a source-independent model of what a cluster looks like at one moment, laid out for a terminal, with exports and a terminal UI on top."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-topsched-model = { path = "../../core/topsched-model" }
-topsched-index = { path = "../../core/topsched-index" }
+# The scheduling core: the topology that is laid out, the allocations,
+# reservations and health a frame shows, the index's health view that
+# says what a record means for a GPU, and the decision records behind
+# a placement.
+topsched-core = { path = "../../core/topsched-core" }
+# Frames and their rows are exported, and kept as history.
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[features]
+default = ["tui"]
+# `tui`: the terminal UI. Without it the crate is the model and the
+# exports, with nothing that touches a terminal.
+tui = []
+
+[dev-dependencies]
+# Generated clusters, fixtures, occupancy, health noise, golden files
+# and the property harness.
+topsched-testkit = { path = "../../simulation/topsched-testkit" }
+serde_json = "1"
+
+# How long laying a cluster out and building a frame of it take.
+[[bench]]
+name = "viz"
+harness = false

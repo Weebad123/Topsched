@@ -1,0 +1,8 @@
++t0/pcie0-----------+
+|gpu 0 GGGG NNNNNNNN|
+|gpu 1 GGGG NNNNNNNN|
++-------------------+
++t0/pcie1-----------+
+|gpu 2 GGGG NNNNNNNN|
+|gpu 3 GGGG NNNNNNNN|
++-------------------+

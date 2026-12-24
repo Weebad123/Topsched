@@ -2477,8 +2477,11 @@ dependencies = [
 name = "topsched-viz"
 version = "0.1.0"
 dependencies = [
- "topsched-index",
- "topsched-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "topsched-core",
+ "topsched-testkit",
 ]
 
 [[package]]
